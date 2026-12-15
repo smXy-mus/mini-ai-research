@@ -49,8 +49,11 @@ class CheckpointManager:
         step: int,
         compatibility: dict[str, object],
     ) -> CheckpointManifest:
-        source = source_directory.expanduser().resolve()
-        if not source.is_dir() or source.is_symlink():
+        original_source = source_directory.expanduser()
+        if original_source.is_symlink():
+            raise ValueError("Checkpoint source cannot be a symlink")
+        source = original_source.resolve()
+        if not source.is_dir():
             raise ValueError("Checkpoint source must be a regular directory")
         if step < 0:
             raise ValueError("Checkpoint step cannot be negative")
@@ -68,7 +71,7 @@ class CheckpointManager:
                         raise ValueError("Checkpoint directories cannot contain symlinks")
                     if path.is_file():
                         bundle.write(path, path.relative_to(source).as_posix())
-            with archive.open("rb") as stream:
+            with archive.open("r+b") as stream:
                 os.fsync(stream.fileno())
             reference = self.store.publish_file(archive, _file_sha256(archive))
             manifest = CheckpointManifest(
