@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import threading
+
+from miniresearch.worker import Worker, UnsupportedExecutor
+
+
+class FakeAPI:
+    def __init__(self, job=None, cancel=False):
+        self.job = job or {
+            "compute_job_id": "job-12345678",
+            "worker_id": "worker-test",
+            "fencing_token": 1,
+            "config": {"job_type": "test"},
+        }
+        self.cancel = cancel
+        self.completed = []
+        self.confirmed = []
+        self.heartbeats = 0
+
+    def claim(self, worker_id, lease_seconds):
+        return self.job
+
+    def heartbeat(self, job, lease_seconds):
+        self.heartbeats += 1
+
+    def cancellation_requested(self, job):
+        return self.cancel
+
+    def confirm_stopped(self, job):
+        self.confirmed.append(job["compute_job_id"])
+
+    def complete(self, job, outcome):
+        self.completed.append((job["compute_job_id"], outcome))
+
+
+class SuccessfulExecutor:
+    def execute(self, job, cancellation_event):
+        return "SUCCEEDED"
+
+
+class WaitForCancellationExecutor:
+    def execute(self, job, cancellation_event):
+        cancellation_event.wait(timeout=10)
+        return "FAILED"
+
+
+def _worker(api, executor):
+    return Worker(
+        api,
+        worker_id="worker-test",
+        executor=executor,
+        lease_seconds=10,
+        heartbeat_interval=2,
+        cancellation_poll_interval=0.05,
+        shutdown_grace_seconds=0.5,
+        poll_interval=0.01,
+    )
+
+
+def test_empty_queue_does_not_start_a_process():
+    api = FakeAPI(job=None)
+    api.claim = lambda worker_id, lease_seconds: None
+    assert _worker(api, SuccessfulExecutor()).run_once() is False
+    assert api.completed == []
+
+
+def test_successful_executor_reports_only_after_child_exits():
+    api = FakeAPI()
+    assert _worker(api, SuccessfulExecutor()).run_once() is True
+    assert api.completed == [("job-12345678", "SUCCEEDED")]
+    assert api.confirmed == []
+
+
+def test_default_executor_fails_instead_of_faking_training_success():
+    api = FakeAPI()
+    worker = _worker(api, UnsupportedExecutor())
+    assert worker.run_once() is True
+    assert api.completed == [("job-12345678", "FAILED")]
+
+
+def test_cancellation_confirms_stop_only_after_child_exits():
+    api = FakeAPI(cancel=True)
+    worker = _worker(api, WaitForCancellationExecutor())
+    assert worker.run_once() is True
+    assert api.confirmed == ["job-12345678"]
+    assert api.completed == []
