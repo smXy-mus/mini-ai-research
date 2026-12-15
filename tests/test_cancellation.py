@@ -38,12 +38,8 @@ def test_running_run_requires_worker_stop_confirmation(tmp_path):
         response = client.post(f"/api/v1/runs/{run_id}/cancel")
         assert response.status_code == 200
         assert response.json()["status"] == "CANCEL_REQUESTED"
-        assert client.get(
-            f"/api/v1/compute-jobs/{job_id}/cancellation", params=identity
-        ).status_code == 422  # Worker identity is intentionally a JSON body, not query data.
-
-        poll = client.request(
-            "GET", f"/api/v1/compute-jobs/{job_id}/cancellation", json=identity
+        poll = client.post(
+            f"/api/v1/compute-jobs/{job_id}/cancellation", json=identity
         )
         assert poll.status_code == 200
         assert poll.json()["cancel_requested"] is True
