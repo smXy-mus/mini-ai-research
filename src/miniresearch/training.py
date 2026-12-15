@@ -80,6 +80,7 @@ def _training_config(snapshot: dict[str, Any]) -> dict[str, Any]:
         "question_field": training.get("question_field"),
         "answer_field": training.get("answer_field"),
         "gradient_checkpointing": bool(training.get("gradient_checkpointing", False)),
+        "resume_checkpoint_id": training.get("resume_checkpoint_id"),
     }
 
 
@@ -201,11 +202,14 @@ class SFTLoRAExecutor:
         tokenized = dataset.map(tokenize, batched=True, remove_columns=["text"])
         run_output = Path(job.get("output_dir") or self.checkpoint_manager.root / "runs" / job["run_id"])
         run_output.mkdir(parents=True, exist_ok=True)
+        compatibility_config = {
+            key: value for key, value in config.items() if key != "resume_checkpoint_id"
+        }
         compatibility = {
             "model_sha256": actual_model_hash,
             "dataset_sha256": actual_dataset_hash,
             "training_config_sha256": hashlib.sha256(
-                json.dumps(config, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                json.dumps(compatibility_config, sort_keys=True, separators=(",", ":")).encode("utf-8")
             ).hexdigest(),
             "torch_version": torch.__version__,
             "transformers_version": transformers.__version__,
@@ -259,7 +263,14 @@ class SFTLoRAExecutor:
             tokenizer=tokenizer,
             callbacks=[CancellationCallback()],
         )
-        trainer.train()
+        resume_path = None
+        if config["resume_checkpoint_id"]:
+            resume_path = self.checkpoint_manager.restore_training_checkpoint(
+                str(config["resume_checkpoint_id"]),
+                run_output / "restored",
+                compatibility,
+            )
+        trainer.train(resume_from_checkpoint=str(resume_path) if resume_path else None)
         if cancellation_event.is_set():
             return "FAILED"
 
