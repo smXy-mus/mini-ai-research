@@ -106,3 +106,36 @@ Dataset versions use `POST /api/v1/datasets` and `POST /api/v1/datasets/DATASET_
 When creating a Run, pass `model_version_id` and/or `dataset_version_id` alongside `name` and `config`. The IDs must refer to existing immutable versions.
 
 **Scope limit:** this is a metadata registry, not an artifact uploader or validator. It does not download remote URIs, prove that a supplied digest matches a file, or make external storage durable. Artifact ingestion, byte-level checksum verification, staging, and publication remain a later milestone. Treat source URIs as descriptive metadata, not as instructions for the Control Plane to fetch arbitrary URLs.
+
+## Artifact storage, checkpoints, and SFT + LoRA
+
+The local artifact store publishes files by verified SHA-256 into a content-addressed layout. Publication copies to a staging file, flushes it, verifies the digest, and atomically moves it into the object store. Existing objects are never overwritten.
+
+The Checkpoint Manager distinguishes:
+- `MODEL`: final weights/tokenizer for inference or export; not sufficient to resume optimizer state.
+- `TRAINING`: a Trainer checkpoint bundle containing model/adapter, optimizer, scheduler, and trainer state where the engine saved them. Resume validates the pinned model and dataset digests, training-config fingerprint, framework versions, and world size before safe extraction.
+
+### Optional SFT + LoRA engine
+
+PyTorch wheels depend on OS, Python version, and CPU/GPU/CUDA choice. Install a matching PyTorch build first using the official PyTorch installation selector, then install the project extra:
+
+```powershell
+# In the activated project virtual environment, after installing suitable PyTorch:
+pip install -e ".[training]"
+
+$env:MINIRESEARCH_EXECUTOR = "sft_lora"
+$env:MINIRESEARCH_CHECKPOINT_DIR = "data/checkpoints"
+python -m miniresearch.worker
+```
+
+The Worker remains on the safe `unsupported` executor by default. SFT + LoRA is enabled only by explicitly setting `MINIRESEARCH_EXECUTOR=sft_lora`.
+
+The first adapter is deliberately local-only:
+- Model version `source_uri`: local Transformers model directory (or `file://` URI); `format`: `transformers`, `hf-transformers`, or `safetensors`.
+- Dataset version `source_uri`: local JSONL file; `format`: `jsonl`.
+- The model version SHA-256 is the deterministic directory digest from `miniresearch.training.hash_directory(Path("PATH_TO_MODEL"))`; the dataset digest is `miniresearch.training.hash_file(Path("PATH_TO_DATASET"))`.
+- Each JSONL row should contain a `text` field, or configure `question_field` and `answer_field` in the Run's `config.training`.
+- Training options live in `config.training`: `epochs`, `batch_size`, `gradient_accumulation_steps`, `learning_rate`, `max_seq_length`, `save_steps`, `lora_r`, `lora_alpha`, `lora_dropout`, `target_modules`, and `gradient_checkpointing`.
+- To resume, set `config.training.resume_checkpoint_id` to a compatible TRAINING checkpoint ID. Model-only checkpoints are rejected for resume.
+
+No remote model or dataset URI is downloaded. Prepare and verify local files first. The adapter does not yet provide distributed training, provider migration, evaluation, automatic GPU memory tuning, or checkpoint browsing in the Web Panel. The training dependencies are optional and are not installed by the normal Control Plane setup.
