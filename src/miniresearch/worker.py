@@ -263,6 +263,7 @@ def main() -> None:
         WorkerAPIClient(api_url),
         worker_id=worker_id,
         lease_seconds=lease_seconds,
+        heartbeat_interval=min(15.0, max(1.0, lease_seconds / 3)),
     )
     worker.run_forever()
 
