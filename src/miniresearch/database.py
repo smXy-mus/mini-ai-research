@@ -49,6 +49,48 @@ CREATE TABLE IF NOT EXISTS event_log (
  event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_entity ON event_log(entity_type, entity_id, id);
+
+CREATE TABLE IF NOT EXISTS model_records (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_versions (
+ id TEXT PRIMARY KEY, model_id TEXT NOT NULL REFERENCES model_records(id),
+ version_name TEXT NOT NULL, source_uri TEXT NOT NULL, sha256 TEXT NOT NULL,
+ format TEXT NOT NULL, architecture TEXT NOT NULL DEFAULT '',
+ metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
+ UNIQUE(model_id, version_name), UNIQUE(model_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS idx_model_versions_model ON model_versions(model_id, created_at);
+CREATE TABLE IF NOT EXISTS dataset_records (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dataset_versions (
+ id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL REFERENCES dataset_records(id),
+ version_name TEXT NOT NULL, source_uri TEXT NOT NULL, sha256 TEXT NOT NULL,
+ format TEXT NOT NULL, row_count INTEGER, metadata_json TEXT NOT NULL DEFAULT '{}',
+ created_at TEXT NOT NULL, UNIQUE(dataset_id, version_name), UNIQUE(dataset_id, sha256)
+);
+CREATE INDEX IF NOT EXISTS idx_dataset_versions_dataset ON dataset_versions(dataset_id, created_at);
+CREATE TABLE IF NOT EXISTS run_snapshots (
+ run_id TEXT PRIMARY KEY REFERENCES runs(id),
+ snapshot_json TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL UNIQUE,
+ created_at TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS model_versions_no_update
+ BEFORE UPDATE ON model_versions BEGIN SELECT RAISE(ABORT, 'model versions are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS model_versions_no_delete
+ BEFORE DELETE ON model_versions BEGIN SELECT RAISE(ABORT, 'model versions are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS dataset_versions_no_update
+ BEFORE UPDATE ON dataset_versions BEGIN SELECT RAISE(ABORT, 'dataset versions are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS dataset_versions_no_delete
+ BEFORE DELETE ON dataset_versions BEGIN SELECT RAISE(ABORT, 'dataset versions are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS run_snapshots_no_update
+ BEFORE UPDATE ON run_snapshots BEGIN SELECT RAISE(ABORT, 'run snapshots are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS run_snapshots_no_delete
+ BEFORE DELETE ON run_snapshots BEGIN SELECT RAISE(ABORT, 'run snapshots are immutable'); END;
 """
 
 
