@@ -86,3 +86,23 @@ The Worker is a separate OS process. It claims one Compute Job at a time, sends 
 Configuration is available through environment variables: `MINIRESEARCH_API_URL`, `MINIRESEARCH_WORKER_ID`, `MINIRESEARCH_LEASE_SECONDS`, and `MINIRESEARCH_LOG_LEVEL`.
 
 **Important:** no training engine is registered yet. The default `UnsupportedExecutor` deliberately marks claimed jobs as FAILED with a clear error; it never reports fake training success. Do not start this Worker against runs you expect to train until a real engine adapter is installed. Process isolation here is lifecycle management, not a security sandbox.
+
+## Model and Dataset registry (metadata-only slice)
+
+The Control Plane can register model and dataset records, then add immutable versions identified by a required SHA-256 digest. Version rows cannot be updated or deleted. A Run can pin one model version and one dataset version; creation stores a canonical immutable snapshot containing its configuration and the exact version metadata. The snapshot has its own SHA-256 digest and is returned by `GET /api/v1/runs/{run_id}`.
+
+Example model version:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/models \
+  -H "Content-Type: application/json" -d '{"name":"TinyLM"}'
+curl -X POST http://127.0.0.1:8000/api/v1/models/MODEL_ID/versions \
+  -H "Content-Type: application/json" \
+  -d '{"version_name":"v1","source_uri":"hf://org/model","sha256":"REPLACE_WITH_64_HEX_SHA256","format":"safetensors","architecture":"decoder-transformer"}'
+```
+
+Dataset versions use `POST /api/v1/datasets` and `POST /api/v1/datasets/DATASET_ID/versions` with `version_name`, `source_uri`, `sha256`, `format`, and optional `row_count`.
+
+When creating a Run, pass `model_version_id` and/or `dataset_version_id` alongside `name` and `config`. The IDs must refer to existing immutable versions.
+
+**Scope limit:** this is a metadata registry, not an artifact uploader or validator. It does not download remote URIs, prove that a supplied digest matches a file, or make external storage durable. Artifact ingestion, byte-level checksum verification, staging, and publication remain a later milestone. Treat source URIs as descriptive metadata, not as instructions for the Control Plane to fetch arbitrary URLs.
