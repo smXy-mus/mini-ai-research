@@ -100,24 +100,3 @@ def validate_artifact_transition(current: ArtifactState | str, target: ArtifactS
     }
     if destination not in allowed[source]:
         raise ValueError(f"Invalid Artifact transition: {source} -> {destination}")
-
-
-def _validate_transition(current: StrEnum | str, target: StrEnum | str, transitions: dict) -> None:
-    source_type = type(current) if isinstance(current, StrEnum) else None
-    if source_type is None:
-        raise TypeError("Pass enum values to the transition validator")
-    source, destination = source_type(current), source_type(target)
-    if destination not in transitions[source]:
-        raise ValueError(f"Invalid {source_type.__name__} transition: {source} -> {destination}")
-
-
-def validate_task_transition(current: TaskState | str, target: TaskState | str) -> None:
-    source, destination = TaskState(current), TaskState(target)
-    if destination not in TASK_TRANSITIONS[source]:
-        raise ValueError(f"Invalid Task transition: {source} -> {destination}")
-
-
-def validate_stage_transition(current: StageState | str, target: StageState | str) -> None:
-    source, destination = StageState(current), StageState(target)
-    if destination not in STAGE_TRANSITIONS[source]:
-        raise ValueError(f"Invalid Job Stage transition: {source} -> {destination}")
