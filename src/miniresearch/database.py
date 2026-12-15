@@ -2,49 +2,41 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
 
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS experiments (
-    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
-    name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), name TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_experiments_project ON experiments(project_id);
-
 CREATE TABLE IF NOT EXISTS runs (
-    id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL REFERENCES experiments(id),
-    name TEXT NOT NULL, status TEXT NOT NULL, config_json TEXT NOT NULL, created_at TEXT NOT NULL
+ id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL REFERENCES experiments(id), name TEXT NOT NULL,
+ status TEXT NOT NULL, config_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id);
-
 CREATE TABLE IF NOT EXISTS tasks (
-    id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
-    status TEXT NOT NULL, created_at TEXT NOT NULL
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id), status TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS job_stages (
-    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
-    stage_index INTEGER NOT NULL, stage_type TEXT NOT NULL, status TEXT NOT NULL,
-    created_at TEXT NOT NULL, UNIQUE(task_id, stage_index)
+ id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), stage_index INTEGER NOT NULL,
+ stage_type TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(task_id, stage_index)
 );
 CREATE TABLE IF NOT EXISTS compute_jobs (
-    id TEXT PRIMARY KEY, stage_id TEXT NOT NULL REFERENCES job_stages(id),
-    retry_number INTEGER NOT NULL, provider_id TEXT, status TEXT NOT NULL,
-    fencing_token INTEGER NOT NULL DEFAULT 0, submission_id TEXT UNIQUE,
-    created_at TEXT NOT NULL, UNIQUE(stage_id, retry_number)
+ id TEXT PRIMARY KEY, stage_id TEXT NOT NULL REFERENCES job_stages(id), retry_number INTEGER NOT NULL,
+ provider_id TEXT, status TEXT NOT NULL, fencing_token INTEGER NOT NULL DEFAULT 0,
+ submission_id TEXT UNIQUE, created_at TEXT NOT NULL, UNIQUE(stage_id, retry_number)
 );
 CREATE TABLE IF NOT EXISTS event_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
-    entity_id TEXT NOT NULL, event_type TEXT NOT NULL,
-    payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+ id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+ event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_entity ON event_log(entity_type, entity_id, id);
 """
