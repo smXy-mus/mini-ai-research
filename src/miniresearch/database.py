@@ -1,0 +1,80 @@
+"""SQLite persistence for the local Control Plane."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS experiments (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_experiments_project ON experiments(project_id);
+
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY, experiment_id TEXT NOT NULL REFERENCES experiments(id),
+    name TEXT NOT NULL, status TEXT NOT NULL, config_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
+    status TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_stages (
+    id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+    stage_index INTEGER NOT NULL, stage_type TEXT NOT NULL, status TEXT NOT NULL,
+    created_at TEXT NOT NULL, UNIQUE(task_id, stage_index)
+);
+CREATE TABLE IF NOT EXISTS compute_jobs (
+    id TEXT PRIMARY KEY, stage_id TEXT NOT NULL REFERENCES job_stages(id),
+    retry_number INTEGER NOT NULL, provider_id TEXT, status TEXT NOT NULL,
+    fencing_token INTEGER NOT NULL DEFAULT 0, submission_id TEXT UNIQUE,
+    created_at TEXT NOT NULL, UNIQUE(stage_id, retry_number)
+);
+CREATE TABLE IF NOT EXISTS event_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL, event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_entity ON event_log(entity_type, entity_id, id);
+"""
+
+
+def connect(database_path: Path) -> sqlite3.Connection:
+    """Open a configured SQLite connection."""
+    connection = sqlite3.connect(database_path, timeout=15.0)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 15000")
+    return connection
+
+
+def initialize_database(database_path: Path) -> None:
+    """Create the database directory and initialize schema/WAL mode."""
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+    with connect(database_path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
+        connection.executescript(SCHEMA)
+
+
+@contextmanager
+def write_transaction(connection: sqlite3.Connection) -> Iterator[None]:
+    """Serialize a control-plane write and commit or roll it back atomically."""
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except Exception:
+        connection.rollback()
+        raise
+    else:
+        connection.commit()
