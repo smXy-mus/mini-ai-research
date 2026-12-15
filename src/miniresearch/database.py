@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS dataset_versions (
 CREATE INDEX IF NOT EXISTS idx_dataset_versions_dataset ON dataset_versions(dataset_id, created_at);
 CREATE TABLE IF NOT EXISTS run_snapshots (
  run_id TEXT PRIMARY KEY REFERENCES runs(id),
- snapshot_json TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL UNIQUE,
+ snapshot_json TEXT NOT NULL, snapshot_sha256 TEXT NOT NULL,
  created_at TEXT NOT NULL
 );
 
