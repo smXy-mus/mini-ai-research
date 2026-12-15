@@ -1,8 +1,10 @@
 import pytest
 
 from miniresearch.domain import (
-    ArtifactState, ComputeJobState,
-    validate_artifact_transition, validate_compute_job_transition,
+    ArtifactState,
+    ComputeJobState,
+    validate_artifact_transition,
+    validate_compute_job_transition,
 )
 
 
