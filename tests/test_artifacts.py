@@ -85,3 +85,23 @@ def test_checkpoint_manifest_is_written_as_json_and_archive_is_verifiable(tmp_pa
     restored = manager.read(manifest.checkpoint_id)
     assert restored == manifest
     assert manager.store.resolve(ArtifactRef(**manifest.artifact)).is_file()
+
+
+def test_training_checkpoint_can_be_restored_after_compatibility_check(tmp_path):
+    source = tmp_path / "checkpoint"
+    source.mkdir()
+    (source / "trainer_state.json").write_text('{"global_step":7}', encoding="utf-8")
+    (source / "optimizer.pt").write_bytes(b"optimizer-state")
+    manager = CheckpointManager(tmp_path / "checkpoint-store")
+    compatibility = {"model": "m1", "dataset": "d1", "world_size": 1}
+    manifest = manager.create(source, "TRAINING", 7, compatibility)
+
+    restored = manager.restore_training_checkpoint(
+        manifest.checkpoint_id, tmp_path / "resume", compatibility
+    )
+    assert (restored / "trainer_state.json").read_text(encoding="utf-8") == '{"global_step":7}'
+    assert (restored / "optimizer.pt").read_bytes() == b"optimizer-state"
+    with pytest.raises(FileExistsError):
+        manager.restore_training_checkpoint(
+            manifest.checkpoint_id, tmp_path / "resume", compatibility
+        )
