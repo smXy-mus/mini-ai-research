@@ -68,6 +68,11 @@ class WorkerIdentity(BaseModel):
     fencing_token: int = Field(ge=1)
 
 
+class RecoveryConfirmation(BaseModel):
+    execution_stopped: bool
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 def create_app(database_path: Path | None = None) -> FastAPI:
     """Build an app instance; tests can provide an isolated database path."""
     db_path = database_path or Path(
