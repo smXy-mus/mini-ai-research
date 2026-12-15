@@ -117,7 +117,7 @@ def _execute_in_child(
         if outcome not in {"SUCCEEDED", "FAILED"}:
             raise ValueError("Executor must return SUCCEEDED or FAILED")
         result_queue.put({"outcome": outcome})
-    except Exception as exc:
+    except (NotImplementedError, ValueError, RuntimeError, OSError) as exc:
         result_queue.put({"outcome": "FAILED", "error": f"{type(exc).__name__}: {exc}"})
 
 
