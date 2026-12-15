@@ -16,7 +16,10 @@ from pydantic import BaseModel, Field
 
 from miniresearch import __version__
 from miniresearch.cancellation import cancellation_requested, confirm_job_stopped, request_run_cancellation
-from miniresearch.coordination import (\n    claim_next_job, complete_job, heartbeat, queue_run,\n    reconcile_expired_job, retry_recovered_run,\n)
+from miniresearch.coordination import (
+    claim_next_job, complete_job, heartbeat, queue_run,
+    reconcile_expired_job, retry_recovered_run,
+)
 from miniresearch.database import connect, initialize_database, write_transaction
 
 
