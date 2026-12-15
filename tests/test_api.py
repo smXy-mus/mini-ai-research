@@ -76,3 +76,100 @@ def test_dashboard_and_collection_endpoints(tmp_path):
             f"/api/v1/experiments/{experiment['id']}/runs"
         ).json()[0]["id"] == run["id"]
         assert client.get("/api/v1/events").json()
+
+
+def test_model_dataset_versions_and_run_snapshot_are_immutable(tmp_path):
+    import hashlib
+    import sqlite3
+
+    app = create_app(tmp_path / "registry.sqlite3")
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Registry"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments",
+            json={"name": "Pinned experiment"},
+        ).json()
+
+        model = client.post(
+            "/api/v1/models", json={"name": "TinyLM", "description": "Test model"}
+        ).json()
+        dataset = client.post(
+            "/api/v1/datasets", json={"name": "Dialogue corpus"}
+        ).json()
+        model_digest = hashlib.sha256(b"model artifact").hexdigest()
+        dataset_digest = hashlib.sha256(b"dataset artifact").hexdigest()
+
+        model_version = client.post(
+            f"/api/v1/models/{model['id']}/versions",
+            json={
+                "version_name": "v1",
+                "source_uri": "hf://example/tinylm",
+                "sha256": model_digest,
+                "format": "safetensors",
+                "architecture": "decoder-transformer",
+                "metadata": {"parameters": 1000000},
+            },
+        )
+        assert model_version.status_code == 201
+        dataset_version = client.post(
+            f"/api/v1/datasets/{dataset['id']}/versions",
+            json={
+                "version_name": "v1",
+                "source_uri": "file://datasets/dialogue.jsonl",
+                "sha256": dataset_digest,
+                "format": "jsonl",
+                "row_count": 120,
+            },
+        )
+        assert dataset_version.status_code == 201
+
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Pinned run",
+                "config": {"method": "sft", "seed": 42},
+                "model_version_id": model_version.json()["id"],
+                "dataset_version_id": dataset_version.json()["id"],
+            },
+        )
+        assert run.status_code == 201
+        snapshot_hash = run.json()["snapshot_sha256"]
+        fetched = client.get(f"/api/v1/runs/{run.json()['id']}").json()
+        assert fetched["snapshot_sha256"] == snapshot_hash
+        assert fetched["snapshot"]["model"]["sha256"] == model_digest
+        assert fetched["snapshot"]["dataset"]["sha256"] == dataset_digest
+        assert fetched["snapshot"]["config"] == {"method": "sft", "seed": 42}
+
+        with sqlite3.connect(app.state.database_path) as connection:
+            try:
+                connection.execute(
+                    "UPDATE model_versions SET version_name='mutated' WHERE id=?",
+                    (model_version.json()["id"],),
+                )
+            except sqlite3.IntegrityError:
+                pass
+            else:
+                raise AssertionError("Model version mutation must be rejected")
+            try:
+                connection.execute(
+                    "DELETE FROM run_snapshots WHERE run_id=?",
+                    (run.json()["id"],),
+                )
+            except sqlite3.IntegrityError:
+                pass
+            else:
+                raise AssertionError("Run snapshot deletion must be rejected")
+
+
+def test_run_rejects_unknown_model_or_dataset_versions(tmp_path):
+    app = create_app(tmp_path / "missing-version.sqlite3")
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "P"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments", json={"name": "E"}
+        ).json()
+        response = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={"name": "Invalid", "model_version_id": "missing-version"},
+        )
+        assert response.status_code == 404
