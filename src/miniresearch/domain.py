@@ -51,7 +51,7 @@ class ArtifactState(StrEnum):
 
 TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     TaskState.CREATED: frozenset({TaskState.QUEUED, TaskState.CANCELLED}),
-    TaskState.QUEUED: frozenset({TaskState.RUNNING, TaskState.CANCEL_REQUESTED, TaskState.FAILED}),
+    TaskState.QUEUED: frozenset({TaskState.RUNNING, TaskState.CANCEL_REQUESTED, TaskState.CANCELLED, TaskState.FAILED}),
     TaskState.RUNNING: frozenset({TaskState.CANCEL_REQUESTED, TaskState.RECOVERING, TaskState.SUCCEEDED, TaskState.FAILED}),
     TaskState.RECOVERING: frozenset({TaskState.RUNNING, TaskState.QUEUED, TaskState.SUCCEEDED, TaskState.FAILED, TaskState.CANCELLED}),
     TaskState.CANCEL_REQUESTED: frozenset({TaskState.CANCELLED, TaskState.SUCCEEDED, TaskState.FAILED, TaskState.RECOVERING}),
@@ -60,7 +60,7 @@ TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
 
 STAGE_TRANSITIONS: dict[StageState, frozenset[StageState]] = {
     StageState.CREATED: frozenset({StageState.QUEUED, StageState.CANCELLED}),
-    StageState.QUEUED: frozenset({StageState.RUNNING, StageState.CANCEL_REQUESTED, StageState.FAILED}),
+    StageState.QUEUED: frozenset({StageState.RUNNING, StageState.CANCEL_REQUESTED, StageState.CANCELLED, StageState.FAILED}),
     StageState.RUNNING: frozenset({StageState.RETRY_WAIT, StageState.RECOVERING, StageState.SUCCEEDED, StageState.FAILED, StageState.CANCEL_REQUESTED}),
     StageState.RETRY_WAIT: frozenset({StageState.QUEUED, StageState.CANCELLED}),
     StageState.RECOVERING: frozenset({StageState.RUNNING, StageState.RETRY_WAIT, StageState.SUCCEEDED, StageState.FAILED, StageState.CANCELLED}),
@@ -71,7 +71,7 @@ STAGE_TRANSITIONS: dict[StageState, frozenset[StageState]] = {
 COMPUTE_JOB_TRANSITIONS: dict[ComputeJobState, frozenset[ComputeJobState]] = {
     ComputeJobState.CREATED: frozenset({ComputeJobState.DISPATCHING, ComputeJobState.QUEUED, ComputeJobState.CANCELLED}),
     ComputeJobState.DISPATCHING: frozenset({ComputeJobState.QUEUED, ComputeJobState.RUNNING, ComputeJobState.LOST, ComputeJobState.FAILED, ComputeJobState.CANCEL_REQUESTED}),
-    ComputeJobState.QUEUED: frozenset({ComputeJobState.RUNNING, ComputeJobState.CANCEL_REQUESTED, ComputeJobState.LOST, ComputeJobState.FAILED}),
+    ComputeJobState.QUEUED: frozenset({ComputeJobState.RUNNING, ComputeJobState.CANCEL_REQUESTED, ComputeJobState.CANCELLED, ComputeJobState.LOST, ComputeJobState.FAILED}),
     ComputeJobState.RUNNING: frozenset({ComputeJobState.CANCEL_REQUESTED, ComputeJobState.RECOVERING, ComputeJobState.LOST, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED}),
     ComputeJobState.CANCEL_REQUESTED: frozenset({ComputeJobState.CANCELLED, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED, ComputeJobState.LOST, ComputeJobState.RECOVERING}),
     ComputeJobState.LOST: frozenset({ComputeJobState.RECOVERING}),
