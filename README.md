@@ -52,3 +52,23 @@ curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/complete \
 ```
 
 An expired active lease is deliberately not reclaimed automatically. It blocks another claim until a future reconciliation flow can confirm that the previous execution has stopped. These endpoints are a coordination API, not a finished Worker implementation.
+
+## Expired Worker recovery
+
+An expired lease is not proof that its process stopped. The Control Plane intentionally keeps the lease active and blocks another claim. Only after independently verifying that the old process has exited may an operator reconcile it:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/reconcile \
+  -H "Content-Type: application/json" \
+  -d '{"execution_stopped":true,"reason":"Verified that the local process exited"}'
+```
+
+This moves the Compute Job, Task, Stage, and Run into `RECOVERING`, releases the old lease, and preserves the old Compute Job record. The confirmation is an operator assertion, not an automatic process check; do not send it while the old process may still be running.
+
+Queue a new attempt only after reconciliation:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/runs/RUN_ID/retry
+```
+
+Retry creates a new Compute Job with the next retry number. It does not reuse or overwrite the previous attempt. The fencing token increases on the next Worker claim, so stale Worker heartbeats and completion reports are rejected. Cancellation races are also handled: if a still-live Worker finishes after a cancellation request, its actual completion outcome is recorded rather than discarded.
