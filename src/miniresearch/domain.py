@@ -4,6 +4,29 @@ from __future__ import annotations
 from enum import StrEnum
 
 
+class TaskState(StrEnum):
+    CREATED = "CREATED"
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    RECOVERING = "RECOVERING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCEL_REQUESTED = "CANCEL_REQUESTED"
+    CANCELLED = "CANCELLED"
+
+
+class StageState(StrEnum):
+    CREATED = "CREATED"
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    RETRY_WAIT = "RETRY_WAIT"
+    RECOVERING = "RECOVERING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCEL_REQUESTED = "CANCEL_REQUESTED"
+    CANCELLED = "CANCELLED"
+
+
 class ComputeJobState(StrEnum):
     CREATED = "CREATED"
     DISPATCHING = "DISPATCHING"
@@ -27,28 +50,13 @@ class ArtifactState(StrEnum):
 
 
 COMPUTE_JOB_TRANSITIONS: dict[ComputeJobState, frozenset[ComputeJobState]] = {
-    ComputeJobState.CREATED: frozenset({ComputeJobState.DISPATCHING, ComputeJobState.CANCELLED}),
-    ComputeJobState.DISPATCHING: frozenset({
-        ComputeJobState.QUEUED, ComputeJobState.RUNNING, ComputeJobState.LOST,
-        ComputeJobState.FAILED, ComputeJobState.CANCEL_REQUESTED,
-    }),
-    ComputeJobState.QUEUED: frozenset({
-        ComputeJobState.RUNNING, ComputeJobState.CANCEL_REQUESTED,
-        ComputeJobState.LOST, ComputeJobState.FAILED,
-    }),
-    ComputeJobState.RUNNING: frozenset({
-        ComputeJobState.CANCEL_REQUESTED, ComputeJobState.RECOVERING,
-        ComputeJobState.LOST, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED,
-    }),
-    ComputeJobState.CANCEL_REQUESTED: frozenset({
-        ComputeJobState.CANCELLED, ComputeJobState.SUCCEEDED,
-        ComputeJobState.FAILED, ComputeJobState.LOST, ComputeJobState.RECOVERING,
-    }),
+    ComputeJobState.CREATED: frozenset({ComputeJobState.DISPATCHING, ComputeJobState.QUEUED, ComputeJobState.CANCELLED}),
+    ComputeJobState.DISPATCHING: frozenset({ComputeJobState.QUEUED, ComputeJobState.RUNNING, ComputeJobState.LOST, ComputeJobState.FAILED, ComputeJobState.CANCEL_REQUESTED}),
+    ComputeJobState.QUEUED: frozenset({ComputeJobState.RUNNING, ComputeJobState.CANCEL_REQUESTED, ComputeJobState.LOST, ComputeJobState.FAILED}),
+    ComputeJobState.RUNNING: frozenset({ComputeJobState.CANCEL_REQUESTED, ComputeJobState.RECOVERING, ComputeJobState.LOST, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED}),
+    ComputeJobState.CANCEL_REQUESTED: frozenset({ComputeJobState.CANCELLED, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED, ComputeJobState.LOST, ComputeJobState.RECOVERING}),
     ComputeJobState.LOST: frozenset({ComputeJobState.RECOVERING}),
-    ComputeJobState.RECOVERING: frozenset({
-        ComputeJobState.RUNNING, ComputeJobState.SUCCEEDED,
-        ComputeJobState.FAILED, ComputeJobState.CANCELLED, ComputeJobState.LOST,
-    }),
+    ComputeJobState.RECOVERING: frozenset({ComputeJobState.RUNNING, ComputeJobState.SUCCEEDED, ComputeJobState.FAILED, ComputeJobState.CANCELLED, ComputeJobState.LOST}),
     ComputeJobState.SUCCEEDED: frozenset(),
     ComputeJobState.FAILED: frozenset(),
     ComputeJobState.CANCELLED: frozenset(),
@@ -56,23 +64,17 @@ COMPUTE_JOB_TRANSITIONS: dict[ComputeJobState, frozenset[ComputeJobState]] = {
 
 
 def validate_compute_job_transition(current: ComputeJobState | str, target: ComputeJobState | str) -> None:
-    """Raise ValueError when a Compute Job state transition is not permitted."""
     source, destination = ComputeJobState(current), ComputeJobState(target)
     if destination not in COMPUTE_JOB_TRANSITIONS[source]:
         raise ValueError(f"Invalid Compute Job transition: {source} -> {destination}")
 
 
 def validate_artifact_transition(current: ArtifactState | str, target: ArtifactState | str) -> None:
-    """Validate the artifact publication lifecycle."""
     source, destination = ArtifactState(current), ArtifactState(target)
     allowed = {
         ArtifactState.STAGING: {ArtifactState.VALIDATING, ArtifactState.REJECTED},
-        ArtifactState.VALIDATING: {
-            ArtifactState.PUBLISHING, ArtifactState.REJECTED, ArtifactState.QUARANTINED,
-        },
-        ArtifactState.PUBLISHING: {
-            ArtifactState.PUBLISHED, ArtifactState.REJECTED, ArtifactState.QUARANTINED,
-        },
+        ArtifactState.VALIDATING: {ArtifactState.PUBLISHING, ArtifactState.REJECTED, ArtifactState.QUARANTINED},
+        ArtifactState.PUBLISHING: {ArtifactState.PUBLISHED, ArtifactState.REJECTED, ArtifactState.QUARANTINED},
         ArtifactState.PUBLISHED: set(),
         ArtifactState.REJECTED: set(),
         ArtifactState.QUARANTINED: set(),
