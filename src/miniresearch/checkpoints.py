@@ -7,7 +7,7 @@ import uuid
 import zipfile
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 
 from miniresearch.artifacts import ArtifactRef, ArtifactStore
@@ -132,12 +132,18 @@ class CheckpointManager:
         try:
             with zipfile.ZipFile(archive_path, "r") as bundle:
                 for member in bundle.infolist():
-                    member_path = Path(member.filename)
-                    if member_path.is_absolute() or ".." in member_path.parts:
+                    member_path = PurePosixPath(member.filename)
+                    if (
+                        member_path.is_absolute()
+                        or ".." in member_path.parts
+                        or "\\" in member.filename
+                        or (member_path.parts and ":" in member_path.parts[0])
+                    ):
                         raise ValueError("Checkpoint archive contains an unsafe path")
                     unix_mode = member.external_attr >> 16
-                    if unix_mode & 0o170000 == 0o120000:
-                        raise ValueError("Checkpoint archive cannot contain symlinks")
+                    file_type = unix_mode & 0o170000
+                    if file_type not in {0, 0o100000, 0o040000}:
+                        raise ValueError("Checkpoint archive contains a non-regular file")
                 bundle.extractall(temporary)
             os.replace(temporary, restore_path)
             return restore_path
