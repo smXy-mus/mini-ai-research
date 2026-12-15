@@ -1,0 +1,66 @@
+# Development Roadmap
+
+Implementation is incremental. Each milestone must have tests and a reviewable diff before the next major subsystem is added.
+
+## Milestone 0 — Repository and Control Plane foundation
+
+- [x] Python package and dependency metadata
+- [x] SQLite control-plane schema
+- [x] Project / Experiment / Run creation flow
+- [x] Task and Job Stage creation for a Run
+- [x] Event Log writes in the same transaction
+- [x] Lifecycle transition guards
+- [x] Unit and API tests
+- [x] CI workflow
+
+## Milestone 1 — State transitions and task coordination
+
+- [ ] Formal state machines for Task, Stage, and Compute Job
+- [ ] Transactional task claim and Worker lease
+- [ ] Monotonic fencing token validation
+- [ ] Heartbeat and lease expiry
+- [ ] Cancellation request versus confirmed stop
+- [ ] Restart reconciliation without unsafe duplicate execution
+
+## Milestone 2 — Worker process
+
+- [ ] Worker process lifecycle and IPC contract
+- [ ] CPU/RAM/disk limits and configurable concurrency
+- [ ] Worker independent from a specific Training Engine
+- [ ] Process supervision and graceful shutdown
+
+## Milestone 3 — Compute Provider adapters
+
+- [ ] Provider capability declaration and environment inspection
+- [ ] Local provider
+- [ ] Notebook provider investigation and adapter
+- [ ] Persistent submission ID and idempotency/reconciliation policy
+- [ ] Safe provider migration
+
+## Milestone 4 — Artifact and checkpoint foundation
+
+- [ ] Immutable staging area and artifact manifest
+- [ ] Validation, checksum, quarantine
+- [ ] PUBLISHING state and crash reconciliation
+- [ ] Durable publication with platform-aware fsync behavior
+- [ ] Checkpoint types and compatibility reports
+
+## Milestone 5 — Training and evaluation
+
+- [ ] Dataset and model versioning
+- [ ] Training Engine adapter
+- [ ] First end-to-end SFT + LoRA experiment
+- [ ] Evaluation datasets and reports
+- [ ] Export and local inference packaging
+
+## Milestone 6 — Web Panel and remote access
+
+- [ ] Minimal Web Panel through API only
+- [ ] Polling fallback for limited browsers
+- [ ] Authentication and authorization
+- [ ] LAN Access opt-in, HTTPS-first design
+- [ ] PS4 browser compatibility testing
+
+## Completion rule
+
+A checkbox is marked complete only after implementation, automated tests, and review of the relevant behavior. A planned feature must never be presented as implemented.
