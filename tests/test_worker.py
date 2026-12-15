@@ -109,3 +109,27 @@ def test_unresponsive_executor_is_terminated_before_stop_confirmation():
     assert worker.run_once() is True
     assert api.confirmed == ["job-12345678"]
     assert api.completed == []
+
+
+
+class SlowSuccessfulExecutor:
+    def execute(self, job, cancellation_event):
+        time.sleep(0.45)
+        return "SUCCEEDED"
+
+
+def test_worker_renews_lease_while_executor_is_running():
+    api = FakeAPI()
+    worker = Worker(
+        api,
+        worker_id="worker-test",
+        executor=SlowSuccessfulExecutor(),
+        lease_seconds=10,
+        heartbeat_interval=0.1,
+        cancellation_poll_interval=0.1,
+        shutdown_grace_seconds=0.1,
+        poll_interval=0.01,
+    )
+    assert worker.run_once() is True
+    assert api.heartbeats >= 1
+    assert api.completed == [("job-12345678", "SUCCEEDED")]
