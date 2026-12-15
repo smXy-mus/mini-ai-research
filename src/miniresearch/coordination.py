@@ -74,9 +74,11 @@ def claim_next_job(connection: sqlite3.Connection, worker_id: str, lease_seconds
     """Claim one queued job. Expired-but-active leases deliberately block new claims."""
     row = connection.execute(
         """SELECT j.id AS compute_job_id,j.stage_id,j.retry_number,t.id AS task_id,
-                  r.id AS run_id,r.config_json,r.name AS run_name
+                  r.id AS run_id,r.config_json,r.name AS run_name,
+                  rs.snapshot_json,rs.snapshot_sha256
            FROM compute_jobs j JOIN job_stages s ON s.id=j.stage_id
            JOIN tasks t ON t.id=s.task_id JOIN runs r ON r.id=t.run_id
+           LEFT JOIN run_snapshots rs ON rs.run_id=r.id
            WHERE j.status='QUEUED' AND NOT EXISTS (
                SELECT 1 FROM worker_leases l WHERE l.task_id=t.id AND l.active=1
            ) ORDER BY j.created_at,j.id LIMIT 1"""
@@ -114,6 +116,8 @@ def claim_next_job(connection: sqlite3.Connection, worker_id: str, lease_seconds
         "compute_job_id":row["compute_job_id"],"stage_id":row["stage_id"],
         "task_id":row["task_id"],"run_id":row["run_id"],"run_name":row["run_name"],
         "retry_number":row["retry_number"],"config":json.loads(row["config_json"]),
+        "snapshot":json.loads(row["snapshot_json"]) if row["snapshot_json"] else None,
+        "snapshot_sha256":row["snapshot_sha256"],
         "worker_id":worker_id,"lease_id":lease_id,"fencing_token":token,
         "lease_expires_at":expires_at,
     }
