@@ -321,7 +321,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"lease_expires_at": expiry}
 
-    @app.get("/api/v1/compute-jobs/{compute_job_id}/cancellation")
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/cancellation")
     def worker_cancellation(
         compute_job_id: str, payload: WorkerIdentity
     ) -> dict[str, bool]:
