@@ -37,6 +37,12 @@ def test_published_artifact_is_immutable():
         validate_artifact_transition(ArtifactState.PUBLISHED, ArtifactState.STAGING)
 
 
+def test_queued_work_can_be_cancelled_without_worker_execution():
+    validate_task_transition(TaskState.QUEUED, TaskState.CANCELLED)
+    validate_stage_transition(StageState.QUEUED, StageState.CANCELLED)
+    validate_compute_job_transition(ComputeJobState.QUEUED, ComputeJobState.CANCELLED)
+
+
 def test_task_and_stage_lifecycle_transitions():
     validate_task_transition(TaskState.CREATED, TaskState.QUEUED)
     validate_task_transition(TaskState.QUEUED, TaskState.RUNNING)
