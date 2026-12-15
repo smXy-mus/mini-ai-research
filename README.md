@@ -51,7 +51,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/complete \
   -d '{"worker_id":"local-worker-1","fencing_token":1,"outcome":"SUCCEEDED"}'
 ```
 
-An expired active lease is deliberately not reclaimed automatically. It blocks another claim until an operator uses the explicit reconciliation endpoint below after independently confirming that the previous execution has stopped. These endpoints are a coordination API, not a finished Worker implementation.
+An expired active lease is deliberately not reclaimed automatically. It blocks another claim until an operator uses the explicit reconciliation endpoint below after independently confirming that the previous execution has stopped. The standalone Worker consumes these endpoints; external compute-provider submission and reconciliation adapters are still future work.
 
 ## Expired Worker recovery
 
