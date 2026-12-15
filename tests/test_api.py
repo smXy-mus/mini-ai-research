@@ -185,3 +185,46 @@ def test_run_rejects_unknown_model_or_dataset_versions(tmp_path):
             json={"name": "Invalid", "model_version_id": "missing-version"},
         )
         assert response.status_code == 404
+
+
+def test_worker_claim_receives_pinned_run_snapshot(tmp_path):
+    import hashlib
+
+    app = create_app(tmp_path / "claim-snapshot.sqlite3")
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Worker snapshot"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments", json={"name": "Pinned"}
+        ).json()
+        model = client.post("/api/v1/models", json={"name": "M"}).json()
+        dataset = client.post("/api/v1/datasets", json={"name": "D"}).json()
+        model_version = client.post(
+            f"/api/v1/models/{model['id']}/versions",
+            json={
+                "version_name": "v1", "source_uri": "file:///model",
+                "sha256": hashlib.sha256(b"m").hexdigest(),
+                "format": "safetensors",
+            },
+        ).json()
+        dataset_version = client.post(
+            f"/api/v1/datasets/{dataset['id']}/versions",
+            json={
+                "version_name": "v1", "source_uri": "file:///data.jsonl",
+                "sha256": hashlib.sha256(b"d").hexdigest(), "format": "jsonl",
+            },
+        ).json()
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Run", "config": {"method": "sft_lora"},
+                "model_version_id": model_version["id"],
+                "dataset_version_id": dataset_version["id"],
+            },
+        ).json()
+        client.post(f"/api/v1/runs/{run['id']}/queue")
+        claim = client.post(
+            "/api/v1/workers/claim", json={"worker_id": "snapshot-worker"}
+        ).json()
+        assert claim["snapshot"]["model"]["id"] == model_version["id"]
+        assert claim["snapshot"]["dataset"]["id"] == dataset_version["id"]
+        assert claim["snapshot_sha256"] == run["snapshot_sha256"]
