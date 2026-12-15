@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import threading
-
 from miniresearch.worker import Worker, UnsupportedExecutor
 
 
