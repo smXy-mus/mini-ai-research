@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from miniresearch.worker import Worker, UnsupportedExecutor
 
 
@@ -80,6 +82,30 @@ def test_default_executor_fails_instead_of_faking_training_success():
 def test_cancellation_confirms_stop_only_after_child_exits():
     api = FakeAPI(cancel=True)
     worker = _worker(api, WaitForCancellationExecutor())
+    assert worker.run_once() is True
+    assert api.confirmed == ["job-12345678"]
+    assert api.completed == []
+
+
+
+class IgnoresCancellationExecutor:
+    def execute(self, job, cancellation_event):
+        time.sleep(30)
+        return "SUCCEEDED"
+
+
+def test_unresponsive_executor_is_terminated_before_stop_confirmation():
+    api = FakeAPI(cancel=True)
+    worker = Worker(
+        api,
+        worker_id="worker-test",
+        executor=IgnoresCancellationExecutor(),
+        lease_seconds=10,
+        heartbeat_interval=2,
+        cancellation_poll_interval=0.05,
+        shutdown_grace_seconds=0.1,
+        poll_interval=0.01,
+    )
     assert worker.run_once() is True
     assert api.confirmed == ["job-12345678"]
     assert api.completed == []
