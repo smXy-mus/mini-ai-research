@@ -10,7 +10,7 @@ Implementation is developed on feature branches. The `main` branch is reserved a
 
 ## Web Panel
 
-Start the local Control Plane and open `http://127.0.0.1:8000/` in a browser. The responsive panel provides a dashboard, project and experiment navigation, Run creation/queueing, recent activity, and polling-based status refresh. The panel is served by FastAPI and uses the same local API; it does not add a separate frontend build step. Compute-provider execution, training processes, authentication, and LAN access are not implemented yet. Keep the service bound to `127.0.0.1`.
+Start the local Control Plane and open `http://127.0.0.1:8000/` in a browser. The responsive panel provides a dashboard, project and experiment navigation, Run creation/queueing, recent activity, and polling-based status refresh. The panel is served by FastAPI and uses the same local API; it does not add a separate frontend build step. Queued Runs can be cancelled immediately; running Runs enter CANCEL_REQUESTED until a Worker confirms the process has stopped. Compute-provider execution, training processes, authentication, and LAN access are not implemented yet. Keep the service bound to `127.0.0.1`.
 
 ## Development
 
