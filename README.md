@@ -72,3 +72,17 @@ curl -X POST http://127.0.0.1:8000/api/v1/runs/RUN_ID/retry
 ```
 
 Retry creates a new Compute Job with the next retry number. It does not reuse or overwrite the previous attempt. The fencing token increases on the next Worker claim, so stale Worker heartbeats and completion reports are rejected. Cancellation races are also handled: if a still-live Worker finishes after a cancellation request, its actual completion outcome is recorded rather than discarded.
+
+## Standalone Worker process
+
+Start the Control Plane first, then start a Worker in a second terminal:
+
+```bash
+python -m miniresearch.worker
+```
+
+The Worker is a separate OS process. It claims one Compute Job at a time, sends heartbeats, polls cancellation, runs its executor in a child process, and reports completion only after that child exits. On cancellation it requests cooperative shutdown first, then terminates the child after the configured grace period; it confirms cancellation only after the child is no longer running.
+
+Configuration is available through environment variables: `MINIRESEARCH_API_URL`, `MINIRESEARCH_WORKER_ID`, `MINIRESEARCH_LEASE_SECONDS`, and `MINIRESEARCH_LOG_LEVEL`.
+
+**Important:** no training engine is registered yet. The default `UnsupportedExecutor` deliberately marks claimed jobs as FAILED with a clear error; it never reports fake training success. Do not start this Worker against runs you expect to train until a real engine adapter is installed. Process isolation here is lifecycle management, not a security sandbox.
