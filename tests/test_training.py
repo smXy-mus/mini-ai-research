@@ -11,6 +11,7 @@ from miniresearch.training import (
     _validate_config,
     hash_directory,
     hash_file,
+    load_jsonl_records,
 )
 
 
@@ -64,3 +65,41 @@ def test_sft_lora_configuration_defaults_and_validation():
 def test_sft_lora_rejects_unknown_training_method():
     with pytest.raises(TrainingConfigurationError, match="Only training.method"):
         _training_config({"config": {"training": {"method": "full_pretraining"}}})
+
+
+
+def test_jsonl_loader_rejects_non_object_records(tmp_path):
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text('["not", "an", "object"]\\n', encoding="utf-8")
+    config = _training_config({"config": {"method": "sft_lora"}})
+    with pytest.raises(TrainingConfigurationError, match="JSON object"):
+        load_jsonl_records(dataset, config)
+
+
+def test_jsonl_loader_rejects_non_string_text(tmp_path):
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text('{"text": 42}\\n', encoding="utf-8")
+    config = _training_config({"config": {"method": "sft_lora"}})
+    with pytest.raises(TrainingConfigurationError, match="no usable text"):
+        load_jsonl_records(dataset, config)
+
+
+def test_jsonl_loader_supports_question_answer_fields(tmp_path):
+    dataset = tmp_path / "train.jsonl"
+    dataset.write_text('{"question":"Q","answer":"A"}\\n', encoding="utf-8")
+    config = _training_config({
+        "config": {"training": {
+            "method": "sft_lora",
+            "question_field": "question",
+            "answer_field": "answer",
+        }}
+    })
+    assert load_jsonl_records(dataset, config) == [{"text": "Q\\nA"}]
+
+
+def test_sft_config_requires_question_and_answer_fields_together():
+    config = _training_config({
+        "config": {"training": {"method": "sft_lora", "question_field": "question"}}
+    })
+    with pytest.raises(TrainingConfigurationError, match="configured together"):
+        _validate_config(config)
