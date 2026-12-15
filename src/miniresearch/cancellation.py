@@ -104,13 +104,15 @@ def cancellation_requested(
     fencing_token: int,
 ) -> bool:
     row = connection.execute(
-        """SELECT j.status FROM compute_jobs j
+        """SELECT j.status,l.expires_at FROM compute_jobs j
            JOIN worker_leases l ON l.compute_job_id=j.id
            WHERE j.id=? AND l.worker_id=? AND l.fencing_token=? AND l.active=1""",
         (compute_job_id, worker_id, fencing_token),
     ).fetchone()
     if row is None:
         raise PermissionError("Lease is not active or fencing token is stale")
+    if datetime.fromisoformat(row["expires_at"]) <= datetime.now(UTC):
+        raise PermissionError("Lease has expired; reconciliation is required")
     return row["status"] == "CANCEL_REQUESTED"
 
 
@@ -122,7 +124,7 @@ def confirm_job_stopped(
 ) -> None:
     """Mark cancellation only after the Worker has actually stopped its process."""
     row = connection.execute(
-        """SELECT j.status,j.stage_id,s.task_id,t.run_id,l.id AS lease_id
+        """SELECT j.status,j.stage_id,s.task_id,t.run_id,l.id AS lease_id,l.expires_at
            FROM compute_jobs j JOIN job_stages s ON s.id=j.stage_id
            JOIN tasks t ON t.id=s.task_id
            JOIN worker_leases l ON l.compute_job_id=j.id
@@ -131,6 +133,8 @@ def confirm_job_stopped(
     ).fetchone()
     if row is None:
         raise PermissionError("Lease is not active or fencing token is stale")
+    if datetime.fromisoformat(row["expires_at"]) <= datetime.now(UTC):
+        raise PermissionError("Lease has expired; reconciliation is required")
     if row["status"] != "CANCEL_REQUESTED":
         raise ValueError("Cancellation has not been requested for this Compute Job")
 
