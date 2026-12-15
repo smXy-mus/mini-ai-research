@@ -19,7 +19,7 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 - [x] Transactional task claim and Worker lease
 - [x] Monotonic fencing token validation
 - [x] Heartbeat and lease expiry
-- [ ] Cancellation request versus confirmed stop
+- [x] Cancellation request versus confirmed stop
 - [ ] Restart reconciliation without unsafe duplicate execution
 
 ## Milestone 2 — Worker process
