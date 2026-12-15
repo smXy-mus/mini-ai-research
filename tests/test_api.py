@@ -45,3 +45,34 @@ def test_missing_parent_returns_404(tmp_path):
             json={"name": "Invalid"},
         )
         assert response.status_code == 404
+
+
+def test_dashboard_and_collection_endpoints(tmp_path):
+    app = create_app(tmp_path / "test.sqlite3")
+    with TestClient(app) as client:
+        project = client.post(
+            "/api/v1/projects", json={"name": "Panel project"}
+        ).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments",
+            json={"name": "Panel experiment"},
+        ).json()
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={"name": "Panel run", "config": {"method": "sft"}},
+        ).json()
+
+        assert client.get("/").status_code == 200
+        assert "Mini AI Research" in client.get("/").text
+        dashboard = client.get("/api/v1/dashboard").json()
+        assert dashboard["counts"]["projects"] == 1
+        assert dashboard["counts"]["experiments"] == 1
+        assert dashboard["counts"]["runs"] == 1
+        assert dashboard["recent_runs"][0]["id"] == run["id"]
+        assert client.get(
+            f"/api/v1/projects/{project['id']}/experiments"
+        ).json()[0]["id"] == experiment["id"]
+        assert client.get(
+            f"/api/v1/experiments/{experiment['id']}/runs"
+        ).json()[0]["id"] == run["id"]
+        assert client.get("/api/v1/events").json()

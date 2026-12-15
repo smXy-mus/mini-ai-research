@@ -55,8 +55,8 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 
 ## Milestone 6 — Web Panel and remote access
 
-- [ ] Minimal Web Panel through API only
-- [ ] Polling fallback for limited browsers
+- [x] Minimal Web Panel through API only (dashboard, projects, experiments, runs, activity)
+- [x] Polling fallback for limited browsers (HTTP polling)
 - [ ] Authentication and authorization
 - [ ] LAN Access opt-in, HTTPS-first design
 - [ ] PS4 browser compatibility testing

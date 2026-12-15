@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from miniresearch import __version__
@@ -75,10 +77,59 @@ def create_app(database_path: Path | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.database_path = db_path
+    static_dir = Path(__file__).parent / "static"
+
+    @app.get("/", include_in_schema=False)
+    def web_panel() -> FileResponse:
+        return FileResponse(static_dir / "index.html")
+
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    @app.get("/api/v1/dashboard")
+    def dashboard() -> dict[str, Any]:
+        with closing(connect(db_path)) as connection:
+            counts = {
+                "projects": connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0],
+                "experiments": connection.execute("SELECT COUNT(*) FROM experiments").fetchone()[0],
+                "runs": connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
+                "queued_jobs": connection.execute(
+                    "SELECT COUNT(*) FROM compute_jobs WHERE status='QUEUED'"
+                ).fetchone()[0],
+                "running_jobs": connection.execute(
+                    "SELECT COUNT(*) FROM compute_jobs WHERE status='RUNNING'"
+                ).fetchone()[0],
+                "active_workers": connection.execute(
+                    "SELECT COUNT(DISTINCT worker_id) FROM worker_leases WHERE active=1"
+                ).fetchone()[0],
+            }
+            recent_rows = connection.execute(
+                """SELECT r.id,r.name,r.status,r.created_at,e.name AS experiment_name,
+                          p.name AS project_name,t.status AS task_status,
+                          (SELECT cj.status FROM compute_jobs cj
+                           JOIN job_stages js ON js.id=cj.stage_id
+                           WHERE js.task_id=t.id ORDER BY cj.retry_number DESC LIMIT 1)
+                           AS compute_job_status
+                   FROM runs r JOIN experiments e ON e.id=r.experiment_id
+                   JOIN projects p ON p.id=e.project_id
+                   JOIN tasks t ON t.run_id=r.id
+                   ORDER BY r.created_at DESC LIMIT 8"""
+            ).fetchall()
+        return {"counts": counts, "recent_runs": [dict(row) for row in recent_rows]}
+
+    @app.get("/api/v1/events")
+    def list_events(limit: int = 50) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 200))
+        with closing(connect(db_path)) as connection:
+            rows = connection.execute(
+                """SELECT id,entity_type,entity_id,event_type,payload_json,created_at
+                   FROM event_log ORDER BY id DESC LIMIT ?""",
+                (safe_limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     @app.post("/api/v1/projects", status_code=status.HTTP_201_CREATED)
     def create_project(payload: ProjectCreate) -> dict[str, Any]:
@@ -108,6 +159,47 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 "SELECT id,name,description,created_at FROM projects ORDER BY created_at"
             ).fetchall()
         return [dict(row) for row in rows]
+
+    @app.get("/api/v1/projects/{project_id}/experiments")
+    def list_experiments(project_id: str) -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM projects WHERE id=?", (project_id,)
+            ).fetchone()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Project not found")
+            rows = connection.execute(
+                """SELECT id,project_id,name,description,created_at
+                   FROM experiments WHERE project_id=? ORDER BY created_at DESC""",
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.get("/api/v1/experiments/{experiment_id}/runs")
+    def list_runs(experiment_id: str) -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM experiments WHERE id=?", (experiment_id,)
+            ).fetchone()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Experiment not found")
+            rows = connection.execute(
+                """SELECT r.id,r.experiment_id,r.name,r.status,r.config_json,r.created_at,
+                          t.status AS task_status,
+                          (SELECT cj.status FROM compute_jobs cj
+                           JOIN job_stages js ON js.id=cj.stage_id
+                           WHERE js.task_id=t.id ORDER BY cj.retry_number DESC LIMIT 1)
+                           AS compute_job_status
+                   FROM runs r JOIN tasks t ON t.run_id=r.id
+                   WHERE r.experiment_id=? ORDER BY r.created_at DESC""",
+                (experiment_id,),
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["config"] = json.loads(item.pop("config_json"))
+            result.append(item)
+        return result
 
     @app.post(
         "/api/v1/projects/{project_id}/experiments",
