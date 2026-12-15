@@ -102,6 +102,57 @@ def _validate_config(config: dict[str, Any]) -> None:
         raise TrainingConfigurationError("lora_dropout must be in [0, 1)")
     if not isinstance(config["target_modules"], list) or not config["target_modules"]:
         raise TrainingConfigurationError("target_modules must be a non-empty list")
+    if any(not isinstance(item, str) or not item.strip() for item in config["target_modules"]):
+        raise TrainingConfigurationError("target_modules entries must be non-empty strings")
+    question_field = config["question_field"]
+    answer_field = config["answer_field"]
+    if bool(question_field) != bool(answer_field):
+        raise TrainingConfigurationError(
+            "question_field and answer_field must be configured together"
+        )
+    for key in ("text_field", "question_field", "answer_field"):
+        value = config[key]
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise TrainingConfigurationError(f"{key} must be a non-empty string")
+
+
+def load_jsonl_records(dataset_file: Path, config: dict[str, Any]) -> list[dict[str, str]]:
+    """Read and validate the supported JSONL text dataset format."""
+    records: list[dict[str, str]] = []
+    with dataset_file.open("r", encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TrainingConfigurationError(
+                    f"Invalid JSONL at line {line_number}: {exc.msg}"
+                ) from exc
+            if not isinstance(record, dict):
+                raise TrainingConfigurationError(
+                    f"JSONL line {line_number} must contain a JSON object"
+                )
+            question_field, answer_field = config["question_field"], config["answer_field"]
+            if question_field and answer_field:
+                question = record.get(question_field)
+                answer = record.get(answer_field)
+                if not isinstance(question, str) or not isinstance(answer, str):
+                    raise TrainingConfigurationError(
+                        f"Dataset line {line_number} must contain string "
+                        f"fields '{question_field}' and '{answer_field}'"
+                    )
+                text = f"{question}\\n{answer}"
+            else:
+                text = record.get(config["text_field"], "")
+            if not isinstance(text, str) or not text.strip():
+                raise TrainingConfigurationError(
+                    f"Dataset line {line_number} has no usable text"
+                )
+            records.append({"text": text})
+    if not records:
+        raise TrainingConfigurationError("Dataset contains no training records")
+    return records
 
 
 class SFTLoRAExecutor:
@@ -137,29 +188,7 @@ class SFTLoRAExecutor:
 
         config = _training_config(snapshot)
         _validate_config(config)
-        records = []
-        with dataset_file.open("r", encoding="utf-8") as stream:
-            for line_number, line in enumerate(stream, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    record = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    raise TrainingConfigurationError(
-                        f"Invalid JSONL at line {line_number}: {exc.msg}"
-                    ) from exc
-                question_field, answer_field = config["question_field"], config["answer_field"]
-                if question_field and answer_field:
-                    text = f"{record.get(question_field, '')}\n{record.get(answer_field, '')}"
-                else:
-                    text = record.get(config["text_field"], "")
-                if not isinstance(text, str) or not text.strip():
-                    raise TrainingConfigurationError(
-                        f"Dataset line {line_number} has no usable text"
-                    )
-                records.append({"text": text})
-        if not records:
-            raise TrainingConfigurationError("Dataset contains no training records")
+        records = load_jsonl_records(dataset_file, config)
 
         try:
             import torch
@@ -182,6 +211,10 @@ class SFTLoRAExecutor:
 
         tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
         if tokenizer.pad_token is None:
+            if tokenizer.eos_token is None:
+                raise TrainingConfigurationError(
+                    "Tokenizer defines neither pad_token nor eos_token"
+                )
             tokenizer.pad_token = tokenizer.eos_token
         model = AutoModelForCausalLM.from_pretrained(
             str(model_dir), local_files_only=True, use_safetensors=True
