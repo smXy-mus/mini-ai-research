@@ -10,6 +10,7 @@ import logging
 import multiprocessing
 import os
 import queue
+import signal
 import time
 import urllib.error
 import urllib.request
@@ -244,7 +245,13 @@ class Worker:
                 self.sleep(self.poll_interval)
 
 
+def _handle_shutdown_signal(signum: int, frame: Any) -> None:
+    del signum, frame
+    raise KeyboardInterrupt
+
+
 def main() -> None:
+    signal.signal(signal.SIGTERM, _handle_shutdown_signal)
     logging.basicConfig(
         level=os.environ.get("MINIRESEARCH_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
