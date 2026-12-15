@@ -142,7 +142,7 @@ def load_jsonl_records(dataset_file: Path, config: dict[str, Any]) -> list[dict[
                         f"Dataset line {line_number} must contain string "
                         f"fields '{question_field}' and '{answer_field}'"
                     )
-                text = f"{question}\\n{answer}"
+                text = f"{question}\n{answer}"
             else:
                 text = record.get(config["text_field"], "")
             if not isinstance(text, str) or not text.strip():
