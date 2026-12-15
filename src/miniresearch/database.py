@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 CREATE INDEX IF NOT EXISTS idx_runs_experiment ON runs(experiment_id);
 CREATE TABLE IF NOT EXISTS tasks (
- id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id), status TEXT NOT NULL, created_at TEXT NOT NULL
+ id TEXT PRIMARY KEY, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id), status TEXT NOT NULL, fencing_token INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS job_stages (
  id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id), stage_index INTEGER NOT NULL,
@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS compute_jobs (
  provider_id TEXT, status TEXT NOT NULL, fencing_token INTEGER NOT NULL DEFAULT 0,
  submission_id TEXT UNIQUE, created_at TEXT NOT NULL, UNIQUE(stage_id, retry_number)
 );
+CREATE TABLE IF NOT EXISTS worker_leases (
+ id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id),
+ compute_job_id TEXT NOT NULL REFERENCES compute_jobs(id), worker_id TEXT NOT NULL,
+ owner_id TEXT NOT NULL, fencing_token INTEGER NOT NULL, heartbeat_at TEXT NOT NULL,
+ expires_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL, released_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_lease_per_task
+ ON worker_leases(task_id) WHERE active=1;
+CREATE INDEX IF NOT EXISTS idx_leases_expiry ON worker_leases(active, expires_at);
 CREATE TABLE IF NOT EXISTS event_log (
  id INTEGER PRIMARY KEY AUTOINCREMENT, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
  event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
@@ -57,6 +67,13 @@ def initialize_database(database_path: Path) -> None:
     with closing(connect(database_path)) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA)
+        task_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(tasks)").fetchall()
+        }
+        if "fencing_token" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN fencing_token INTEGER NOT NULL DEFAULT 0"
+            )
 
 
 @contextmanager
