@@ -10,11 +10,11 @@ Implementation is developed on feature branches. The `main` branch is reserved a
 
 ## Web Panel
 
-Start the local Control Plane and open `http://127.0.0.1:8000/` in a browser. The responsive panel provides a dashboard, project and experiment navigation, Run creation/queueing, recent activity, and polling-based status refresh. The panel is served by FastAPI and uses the same local API; it does not add a separate frontend build step. Queued Runs can be cancelled immediately; running Runs enter CANCEL_REQUESTED until a Worker confirms the process has stopped. Compute-provider execution, training processes, authentication, and LAN access are not implemented yet. Keep the service bound to `127.0.0.1`.
+Start the local Control Plane and open `http://127.0.0.1:8000/` in a browser. The responsive panel provides a dashboard, project and experiment navigation, Run creation/queueing, recent activity, and polling-based status refresh. The panel is served by FastAPI and uses the same local API; it does not add a separate frontend build step. Queued Runs can be cancelled immediately; running Runs enter CANCEL_REQUESTED until a Worker confirms the process has stopped. A local Worker lifecycle and an optional local-only SFT + LoRA adapter are implemented. External compute-provider adapters, authentication, and LAN access are not implemented. Keep the service bound to `127.0.0.1`.
 
 ## Development
 
-See `docs/` for architecture and development documentation. The first implementation milestone will establish the application foundation and automated checks before adding training execution.
+See `docs/` for architecture and development documentation. The current feature branch contains the application foundation, Worker lifecycle, metadata registry, artifact/checkpoint primitives, and the first optional SFT + LoRA adapter. End-to-end training on a real model and target hardware remains unverified.
 
 
 ## Queue and claim a Run
@@ -51,7 +51,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/complete \
   -d '{"worker_id":"local-worker-1","fencing_token":1,"outcome":"SUCCEEDED"}'
 ```
 
-An expired active lease is deliberately not reclaimed automatically. It blocks another claim until a future reconciliation flow can confirm that the previous execution has stopped. These endpoints are a coordination API, not a finished Worker implementation.
+An expired active lease is deliberately not reclaimed automatically. It blocks another claim until an operator uses the explicit reconciliation endpoint below after independently confirming that the previous execution has stopped. These endpoints are a coordination API, not a finished Worker implementation.
 
 ## Expired Worker recovery
 
@@ -85,7 +85,7 @@ The Worker is a separate OS process. It claims one Compute Job at a time, sends 
 
 Configuration is available through environment variables: `MINIRESEARCH_API_URL`, `MINIRESEARCH_WORKER_ID`, `MINIRESEARCH_LEASE_SECONDS`, and `MINIRESEARCH_LOG_LEVEL`.
 
-**Important:** no training engine is registered yet. The default `UnsupportedExecutor` deliberately marks claimed jobs as FAILED with a clear error; it never reports fake training success. Do not start this Worker against runs you expect to train until a real engine adapter is installed. Process isolation here is lifecycle management, not a security sandbox.
+**Important:** the default `UnsupportedExecutor` deliberately marks claimed jobs as FAILED with a clear error; it never reports fake training success. The optional SFT + LoRA adapter is enabled only with `MINIRESEARCH_EXECUTOR=sft_lora` and compatible PyTorch/training dependencies. No end-to-end training run has yet been verified on a real model and target machine. Process isolation here is lifecycle management, not a security sandbox.
 
 ## Model and Dataset registry (metadata-only slice)
 
@@ -105,7 +105,7 @@ Dataset versions use `POST /api/v1/datasets` and `POST /api/v1/datasets/DATASET_
 
 When creating a Run, pass `model_version_id` and/or `dataset_version_id` alongside `name` and `config`. The IDs must refer to existing immutable versions.
 
-**Scope limit:** this is a metadata registry, not an artifact uploader or validator. It does not download remote URIs, prove that a supplied digest matches a file, or make external storage durable. Artifact ingestion, byte-level checksum verification, staging, and publication remain a later milestone. Treat source URIs as descriptive metadata, not as instructions for the Control Plane to fetch arbitrary URLs.
+**Scope limit:** this is a metadata registry, not an artifact uploader or validator. It does not download remote URIs, prove that a supplied digest matches a file, or automatically connect registry versions to the content-addressed Artifact Store. Artifact ingestion and the registry-to-store publication workflow remain future work. Treat source URIs as descriptive metadata, not as instructions for the Control Plane to fetch arbitrary URLs.
 
 ## Artifact storage, checkpoints, and SFT + LoRA
 
