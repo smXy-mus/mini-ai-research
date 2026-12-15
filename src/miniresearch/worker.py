@@ -259,9 +259,21 @@ def main() -> None:
     api_url = os.environ.get("MINIRESEARCH_API_URL", "http://127.0.0.1:8000")
     worker_id = os.environ.get("MINIRESEARCH_WORKER_ID")
     lease_seconds = int(os.environ.get("MINIRESEARCH_LEASE_SECONDS", "60"))
+    executor_name = os.environ.get("MINIRESEARCH_EXECUTOR", "unsupported").lower()
+    if executor_name == "sft_lora":
+        from miniresearch.training import SFTLoRAExecutor
+
+        checkpoint_root = Path(os.environ.get("MINIRESEARCH_CHECKPOINT_DIR", "data/checkpoints"))
+        executor: Executor = SFTLoRAExecutor(checkpoint_root)
+    elif executor_name == "unsupported":
+        executor = UnsupportedExecutor()
+    else:
+        raise ValueError(f"Unknown MINIRESEARCH_EXECUTOR: {executor_name}")
+
     worker = Worker(
         WorkerAPIClient(api_url),
         worker_id=worker_id,
+        executor=executor,
         lease_seconds=lease_seconds,
         heartbeat_interval=min(15.0, max(1.0, lease_seconds / 3)),
     )
