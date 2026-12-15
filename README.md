@@ -133,7 +133,11 @@ The Worker remains on the safe `unsupported` executor by default. SFT + LoRA is 
 The first adapter is deliberately local-only:
 - Model version `source_uri`: local Transformers model directory (or `file://` URI); `format`: `transformers`, `hf-transformers`, or `safetensors`.
 - Dataset version `source_uri`: local JSONL file; `format`: `jsonl`.
-- The model version SHA-256 is the deterministic directory digest from `miniresearch.training.hash_directory(Path("PATH_TO_MODEL"))`; the dataset digest is `miniresearch.training.hash_file(Path("PATH_TO_DATASET"))`.
+- The model version SHA-256 is the deterministic directory digest from `miniresearch.training.hash_directory(Path("PATH_TO_MODEL"))`; the dataset digest is `miniresearch.training.hash_file(Path("PATH_TO_DATASET"))`. Print them in PowerShell with:
+  ```powershell
+  python -c "from pathlib import Path; from miniresearch.training import hash_directory; print(hash_directory(Path(r'C:\\Models\\MyModel')))"
+  python -c "from pathlib import Path; from miniresearch.training import hash_file; print(hash_file(Path(r'C:\\Datasets\\train.jsonl')))"
+  ```
 - Each JSONL row should contain a `text` field, or configure `question_field` and `answer_field` in the Run's `config.training`.
 - Training options live in `config.training`: `epochs`, `batch_size`, `gradient_accumulation_steps`, `learning_rate`, `max_seq_length`, `save_steps`, `lora_r`, `lora_alpha`, `lora_dropout`, `target_modules`, and `gradient_checkpointing`.
 - To resume, set `config.training.resume_checkpoint_id` to a compatible TRAINING checkpoint ID. Model-only checkpoints are rejected for resume.
