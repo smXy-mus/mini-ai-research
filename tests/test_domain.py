@@ -3,8 +3,12 @@ import pytest
 from miniresearch.domain import (
     ArtifactState,
     ComputeJobState,
+    StageState,
+    TaskState,
     validate_artifact_transition,
     validate_compute_job_transition,
+    validate_stage_transition,
+    validate_task_transition,
 )
 
 
@@ -31,3 +35,14 @@ def test_artifact_publication_requires_publishing_state():
 def test_published_artifact_is_immutable():
     with pytest.raises(ValueError):
         validate_artifact_transition(ArtifactState.PUBLISHED, ArtifactState.STAGING)
+
+
+def test_task_and_stage_lifecycle_transitions():
+    validate_task_transition(TaskState.CREATED, TaskState.QUEUED)
+    validate_task_transition(TaskState.QUEUED, TaskState.RUNNING)
+    validate_task_transition(TaskState.RUNNING, TaskState.SUCCEEDED)
+    validate_stage_transition(StageState.CREATED, StageState.QUEUED)
+    validate_stage_transition(StageState.QUEUED, StageState.RUNNING)
+    validate_stage_transition(StageState.RUNNING, StageState.RETRY_WAIT)
+    with pytest.raises(ValueError):
+        validate_task_transition(TaskState.SUCCEEDED, TaskState.RUNNING)
