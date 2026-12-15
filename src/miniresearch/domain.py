@@ -100,3 +100,15 @@ def validate_artifact_transition(current: ArtifactState | str, target: ArtifactS
     }
     if destination not in allowed[source]:
         raise ValueError(f"Invalid Artifact transition: {source} -> {destination}")
+
+
+def validate_task_transition(current: TaskState | str, target: TaskState | str) -> None:
+    source, destination = TaskState(current), TaskState(target)
+    if destination not in TASK_TRANSITIONS[source]:
+        raise ValueError(f"Invalid Task transition: {source} -> {destination}")
+
+
+def validate_stage_transition(current: StageState | str, target: StageState | str) -> None:
+    source, destination = StageState(current), StageState(target)
+    if destination not in STAGE_TRANSITIONS[source]:
+        raise ValueError(f"Invalid Job Stage transition: {source} -> {destination}")
