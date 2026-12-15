@@ -39,19 +39,20 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 
 ## Milestone 4 — Artifact and checkpoint foundation
 
-- [ ] Immutable staging area and artifact manifest
-- [ ] Validation, checksum, quarantine
-- [ ] PUBLISHING state and crash reconciliation
-- [ ] Durable publication with platform-aware fsync behavior
-- [ ] Checkpoint types and compatibility reports
+- [x] Local staging area and content-addressed artifact publication
+- [x] SHA-256 verification before atomic publication
+- [ ] Artifact registry rows, quarantine workflow, and PUBLISHING crash reconciliation
+- [x] Durable local file publication with platform-aware directory fsync
+- [x] Separate MODEL and TRAINING checkpoint types
+- [x] Training checkpoint compatibility checks and safe local restore
 
 ## Milestone 5 — Training and evaluation
 
 - [x] Dataset and model metadata registries with immutable, SHA-256-addressed versions
 - [x] Immutable Run configuration snapshots pinning exact model/dataset versions
 - [ ] Artifact-backed model and dataset ingestion/validation
-- [ ] Training Engine adapter
-- [ ] First end-to-end SFT + LoRA experiment
+- [x] Initial local-only Hugging Face SFT + LoRA Training Engine adapter
+- [ ] First end-to-end SFT + LoRA experiment on a real model/dataset/hardware target
 - [ ] Evaluation datasets and reports
 - [ ] Export and local inference packaging
 
