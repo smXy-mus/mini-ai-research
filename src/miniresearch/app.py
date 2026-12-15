@@ -4,16 +4,16 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Iterator
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
 from miniresearch import __version__
+from miniresearch.coordination import claim_next_job, complete_job, heartbeat, queue_run
 from miniresearch.database import connect, initialize_database, write_transaction
 
 
@@ -40,6 +40,23 @@ class RunCreate(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
+class WorkerClaim(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    lease_seconds: int = Field(default=60, ge=10, le=3600)
+
+
+class WorkerHeartbeat(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    fencing_token: int = Field(ge=1)
+    lease_seconds: int = Field(default=60, ge=10, le=3600)
+
+
+class WorkerCompletion(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    fencing_token: int = Field(ge=1)
+    outcome: Literal["SUCCEEDED", "FAILED"]
+
+
 def create_app(database_path: Path | None = None) -> FastAPI:
     """Build an app instance; tests can provide an isolated database path."""
     db_path = database_path or Path(
@@ -47,7 +64,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     )
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> Iterator[None]:
+    async def lifespan(_: FastAPI):
         initialize_database(db_path)
         yield
 
@@ -75,18 +92,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
                    VALUES(?,?,?,?,?)""",
                 (
-                    "Project",
-                    project_id,
-                    "PROJECT_CREATED",
-                    json.dumps({"name": payload.name}),
-                    created_at,
+                    "Project", project_id, "PROJECT_CREATED",
+                    json.dumps({"name": payload.name}), created_at,
                 ),
             )
         return {
-            "id": project_id,
-            "name": payload.name,
-            "description": payload.description,
-            "created_at": created_at,
+            "id": project_id, "name": payload.name,
+            "description": payload.description, "created_at": created_at,
         }
 
     @app.get("/api/v1/projects")
@@ -118,19 +130,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
                    VALUES(?,?,?,?,?)""",
                 (
-                    "Experiment",
-                    experiment_id,
-                    "EXPERIMENT_CREATED",
-                    json.dumps({"project_id": project_id, "name": payload.name}),
-                    created_at,
+                    "Experiment", experiment_id, "EXPERIMENT_CREATED",
+                    json.dumps({"project_id": project_id, "name": payload.name}), created_at,
                 ),
             )
         return {
-            "id": experiment_id,
-            "project_id": project_id,
-            "name": payload.name,
-            "description": payload.description,
-            "created_at": created_at,
+            "id": experiment_id, "project_id": project_id, "name": payload.name,
+            "description": payload.description, "created_at": created_at,
         }
 
     @app.post(
@@ -140,7 +146,6 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def create_run(experiment_id: str, payload: RunCreate) -> dict[str, Any]:
         run_id, task_id, stage_id = new_id(), new_id(), new_id()
         created_at = utc_now()
-        config_json = json.dumps(payload.config, sort_keys=True)
         with closing(connect(db_path)) as connection, write_transaction(connection):
             exists = connection.execute(
                 "SELECT 1 FROM experiments WHERE id=?", (experiment_id,)
@@ -150,7 +155,8 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             connection.execute(
                 """INSERT INTO runs(id,experiment_id,name,status,config_json,created_at)
                    VALUES(?,?,?,?,?,?)""",
-                (run_id, experiment_id, payload.name, "CREATED", config_json, created_at),
+                (run_id, experiment_id, payload.name, "CREATED",
+                 json.dumps(payload.config, sort_keys=True), created_at),
             )
             connection.execute(
                 "INSERT INTO tasks(id,run_id,status,created_at) VALUES(?,?,?,?)",
@@ -164,12 +170,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             events = (
                 ("Run", run_id, "RUN_CREATED", {"experiment_id": experiment_id}),
                 ("Task", task_id, "TASK_CREATED", {"run_id": run_id}),
-                (
-                    "JobStage",
-                    stage_id,
-                    "STAGE_CREATED",
-                    {"task_id": task_id, "stage_type": "TRAINING"},
-                ),
+                ("JobStage", stage_id, "STAGE_CREATED", {"task_id": task_id}),
             )
             for entity_type, entity_id, event_type, event_payload in events:
                 connection.execute(
@@ -178,15 +179,50 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                     (entity_type, entity_id, event_type, json.dumps(event_payload), created_at),
                 )
         return {
-            "id": run_id,
-            "experiment_id": experiment_id,
-            "name": payload.name,
-            "status": "CREATED",
-            "config": payload.config,
-            "task_id": task_id,
-            "stage_id": stage_id,
-            "created_at": created_at,
+            "id": run_id, "experiment_id": experiment_id, "name": payload.name,
+            "status": "CREATED", "config": payload.config,
+            "task_id": task_id, "stage_id": stage_id, "created_at": created_at,
         }
+
+    @app.post("/api/v1/runs/{run_id}/queue", status_code=status.HTTP_202_ACCEPTED)
+    def enqueue_run(run_id: str) -> dict[str, Any]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                result = queue_run(connection, run_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return result
+
+    @app.post("/api/v1/workers/claim")
+    def worker_claim(payload: WorkerClaim) -> dict[str, Any] | None:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            return claim_next_job(connection, payload.worker_id, payload.lease_seconds)
+
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/heartbeat")
+    def worker_heartbeat(compute_job_id: str, payload: WorkerHeartbeat) -> dict[str, str]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                expiry = heartbeat(
+                    connection, compute_job_id, payload.worker_id,
+                    payload.fencing_token, payload.lease_seconds,
+                )
+            except (PermissionError, TimeoutError) as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"lease_expires_at": expiry}
+
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/complete")
+    def worker_complete(compute_job_id: str, payload: WorkerCompletion) -> dict[str, str]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                complete_job(
+                    connection, compute_job_id, payload.worker_id,
+                    payload.fencing_token, payload.outcome,
+                )
+            except (PermissionError, TimeoutError, ValueError) as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"status": payload.outcome}
 
     @app.get("/api/v1/runs/{run_id}")
     def get_run(run_id: str) -> dict[str, Any]:
