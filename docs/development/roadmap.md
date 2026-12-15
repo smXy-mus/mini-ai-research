@@ -15,10 +15,10 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 
 ## Milestone 1 — State transitions and task coordination
 
-- [ ] Formal state machines for Task, Stage, and Compute Job
-- [ ] Transactional task claim and Worker lease
-- [ ] Monotonic fencing token validation
-- [ ] Heartbeat and lease expiry
+- [x] Formal state machines for Task, Stage, and Compute Job
+- [x] Transactional task claim and Worker lease
+- [x] Monotonic fencing token validation
+- [x] Heartbeat and lease expiry
 - [ ] Cancellation request versus confirmed stop
 - [ ] Restart reconciliation without unsafe duplicate execution
 
