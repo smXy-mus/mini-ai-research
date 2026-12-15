@@ -140,6 +140,18 @@ def test_model_dataset_versions_and_run_snapshot_are_immutable(tmp_path):
         assert fetched["snapshot"]["dataset"]["sha256"] == dataset_digest
         assert fetched["snapshot"]["config"] == {"method": "sft", "seed": 42}
 
+        duplicate_run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Pinned run",
+                "config": {"method": "sft", "seed": 42},
+                "model_version_id": model_version.json()["id"],
+                "dataset_version_id": dataset_version.json()["id"],
+            },
+        )
+        assert duplicate_run.status_code == 201
+        assert duplicate_run.json()["snapshot_sha256"] == snapshot_hash
+
         with sqlite3.connect(app.state.database_path) as connection:
             try:
                 connection.execute(
