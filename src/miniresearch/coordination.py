@@ -6,6 +6,15 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime, timedelta
 
+from miniresearch.domain import (
+    ComputeJobState,
+    StageState,
+    TaskState,
+    validate_compute_job_transition,
+    validate_stage_transition,
+    validate_task_transition,
+)
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -43,6 +52,9 @@ def queue_run(connection: sqlite3.Connection, run_id: str) -> dict:
         raise LookupError("Run not found")
     if row["run_status"] != "CREATED" or row["task_status"] != "CREATED" or row["stage_status"] != "CREATED":
         raise ValueError("Only a newly created Run can be queued in this version")
+
+    validate_task_transition(TaskState(row["task_status"]), TaskState.QUEUED)
+    validate_stage_transition(StageState(row["stage_status"]), StageState.QUEUED)
 
     retry_number = connection.execute(
         "SELECT COALESCE(MAX(retry_number),0)+1 FROM compute_jobs WHERE stage_id=?",
@@ -89,6 +101,10 @@ def claim_next_job(
     ).fetchone()
     if row is None:
         return None
+
+    validate_compute_job_transition(ComputeJobState.QUEUED, ComputeJobState.RUNNING)
+    validate_task_transition(TaskState.QUEUED, TaskState.RUNNING)
+    validate_stage_transition(StageState.QUEUED, StageState.RUNNING)
 
     token = connection.execute(
         "UPDATE tasks SET fencing_token=fencing_token+1 WHERE id=? RETURNING fencing_token",
@@ -181,6 +197,10 @@ def complete_job(
     ).fetchone()
     if job is None:
         raise ValueError("Compute Job is not running")
+    validate_compute_job_transition(ComputeJobState.RUNNING, ComputeJobState(outcome))
+    validate_stage_transition(StageState.RUNNING, StageState(outcome))
+    validate_task_transition(TaskState.RUNNING, TaskState(outcome))
+
     now_text = _stamp(_now())
     connection.execute("UPDATE compute_jobs SET status=? WHERE id=?",(outcome,compute_job_id))
     connection.execute("UPDATE job_stages SET status=? WHERE id=?",(outcome,job["stage_id"]))
