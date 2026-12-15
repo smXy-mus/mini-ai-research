@@ -1,8 +1,10 @@
 """FastAPI application factory for the Mini AI Research Control Plane."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
@@ -44,6 +46,34 @@ class ExperimentCreate(BaseModel):
 class RunCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     config: dict[str, Any] = Field(default_factory=dict)
+    model_version_id: str | None = None
+    dataset_version_id: str | None = None
+
+
+class ModelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+
+
+class DatasetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+
+
+class VersionCreate(BaseModel):
+    version_name: str = Field(min_length=1, max_length=120)
+    source_uri: str = Field(min_length=1, max_length=2048)
+    sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+    format: str = Field(min_length=1, max_length=80)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ModelVersionCreate(VersionCreate):
+    architecture: str = Field(default="", max_length=120)
+
+
+class DatasetVersionCreate(VersionCreate):
+    row_count: int | None = Field(default=None, ge=0)
 
 
 class WorkerClaim(BaseModel):
@@ -166,6 +196,148 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             "description": payload.description, "created_at": created_at,
         }
 
+    @app.post("/api/v1/models", status_code=status.HTTP_201_CREATED)
+    def create_model(payload: ModelCreate) -> dict[str, Any]:
+        model_id, created_at = new_id(), utc_now()
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            connection.execute(
+                "INSERT INTO model_records(id,name,description,created_at) VALUES(?,?,?,?)",
+                (model_id, payload.name, payload.description, created_at),
+            )
+            connection.execute(
+                """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
+                   VALUES(?,?,?,?,?)""",
+                ("Model", model_id, "MODEL_CREATED",
+                 json.dumps({"name": payload.name}), created_at),
+            )
+        return {"id": model_id, "name": payload.name,
+                "description": payload.description, "created_at": created_at}
+
+    @app.get("/api/v1/models")
+    def list_models() -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            rows = connection.execute(
+                "SELECT id,name,description,created_at FROM model_records ORDER BY created_at DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post("/api/v1/models/{model_id}/versions", status_code=status.HTTP_201_CREATED)
+    def create_model_version(model_id: str, payload: ModelVersionCreate) -> dict[str, Any]:
+        version_id, created_at = new_id(), utc_now()
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            if connection.execute("SELECT 1 FROM model_records WHERE id=?", (model_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="Model not found")
+            try:
+                connection.execute(
+                    """INSERT INTO model_versions
+                       (id,model_id,version_name,source_uri,sha256,format,architecture,metadata_json,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (version_id, model_id, payload.version_name, payload.source_uri,
+                     payload.sha256.lower(), payload.format, payload.architecture,
+                     json.dumps(payload.metadata, sort_keys=True), created_at),
+                )
+            except Exception as exc:
+                if "UNIQUE constraint failed" in str(exc):
+                    raise HTTPException(status_code=409, detail="Model version name or checksum already exists") from exc
+                raise
+            connection.execute(
+                """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
+                   VALUES(?,?,?,?,?)""",
+                ("ModelVersion", version_id, "MODEL_VERSION_CREATED",
+                 json.dumps({"model_id": model_id, "version_name": payload.version_name,
+                             "sha256": payload.sha256.lower()}), created_at),
+            )
+            row = connection.execute("SELECT * FROM model_versions WHERE id=?", (version_id,)).fetchone()
+        result = dict(row)
+        result["metadata"] = json.loads(result.pop("metadata_json"))
+        return result
+
+    @app.get("/api/v1/models/{model_id}/versions")
+    def list_model_versions(model_id: str) -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            if connection.execute("SELECT 1 FROM model_records WHERE id=?", (model_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="Model not found")
+            rows = connection.execute(
+                "SELECT * FROM model_versions WHERE model_id=? ORDER BY created_at DESC", (model_id,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["metadata"] = json.loads(item.pop("metadata_json"))
+            result.append(item)
+        return result
+
+    @app.post("/api/v1/datasets", status_code=status.HTTP_201_CREATED)
+    def create_dataset(payload: DatasetCreate) -> dict[str, Any]:
+        dataset_id, created_at = new_id(), utc_now()
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            connection.execute(
+                "INSERT INTO dataset_records(id,name,description,created_at) VALUES(?,?,?,?)",
+                (dataset_id, payload.name, payload.description, created_at),
+            )
+            connection.execute(
+                """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
+                   VALUES(?,?,?,?,?)""",
+                ("Dataset", dataset_id, "DATASET_CREATED",
+                 json.dumps({"name": payload.name}), created_at),
+            )
+        return {"id": dataset_id, "name": payload.name,
+                "description": payload.description, "created_at": created_at}
+
+    @app.get("/api/v1/datasets")
+    def list_datasets() -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            rows = connection.execute(
+                "SELECT id,name,description,created_at FROM dataset_records ORDER BY created_at DESC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @app.post("/api/v1/datasets/{dataset_id}/versions", status_code=status.HTTP_201_CREATED)
+    def create_dataset_version(dataset_id: str, payload: DatasetVersionCreate) -> dict[str, Any]:
+        version_id, created_at = new_id(), utc_now()
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            if connection.execute("SELECT 1 FROM dataset_records WHERE id=?", (dataset_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="Dataset not found")
+            try:
+                connection.execute(
+                    """INSERT INTO dataset_versions
+                       (id,dataset_id,version_name,source_uri,sha256,format,row_count,metadata_json,created_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (version_id, dataset_id, payload.version_name, payload.source_uri,
+                     payload.sha256.lower(), payload.format, payload.row_count,
+                     json.dumps(payload.metadata, sort_keys=True), created_at),
+                )
+            except Exception as exc:
+                if "UNIQUE constraint failed" in str(exc):
+                    raise HTTPException(status_code=409, detail="Dataset version name or checksum already exists") from exc
+                raise
+            connection.execute(
+                """INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at)
+                   VALUES(?,?,?,?,?)""",
+                ("DatasetVersion", version_id, "DATASET_VERSION_CREATED",
+                 json.dumps({"dataset_id": dataset_id, "version_name": payload.version_name,
+                             "sha256": payload.sha256.lower()}), created_at),
+            )
+            row = connection.execute("SELECT * FROM dataset_versions WHERE id=?", (version_id,)).fetchone()
+        result = dict(row)
+        result["metadata"] = json.loads(result.pop("metadata_json"))
+        return result
+
+    @app.get("/api/v1/datasets/{dataset_id}/versions")
+    def list_dataset_versions(dataset_id: str) -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            if connection.execute("SELECT 1 FROM dataset_records WHERE id=?", (dataset_id,)).fetchone() is None:
+                raise HTTPException(status_code=404, detail="Dataset not found")
+            rows = connection.execute(
+                "SELECT * FROM dataset_versions WHERE dataset_id=? ORDER BY created_at DESC", (dataset_id,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["metadata"] = json.loads(item.pop("metadata_json"))
+            result.append(item)
+        return result
+
     @app.get("/api/v1/projects")
     def list_projects() -> list[dict[str, Any]]:
         with closing(connect(db_path)) as connection:
@@ -258,11 +430,49 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             ).fetchone()
             if exists is None:
                 raise HTTPException(status_code=404, detail="Experiment not found")
+            model_version = None
+            dataset_version = None
+            if payload.model_version_id:
+                model_version = connection.execute(
+                    """SELECT mv.*, mr.name AS model_name FROM model_versions mv
+                       JOIN model_records mr ON mr.id=mv.model_id WHERE mv.id=?""",
+                    (payload.model_version_id,),
+                ).fetchone()
+                if model_version is None:
+                    raise HTTPException(status_code=404, detail="Model version not found")
+            if payload.dataset_version_id:
+                dataset_version = connection.execute(
+                    """SELECT dv.*, dr.name AS dataset_name FROM dataset_versions dv
+                       JOIN dataset_records dr ON dr.id=dv.dataset_id WHERE dv.id=?""",
+                    (payload.dataset_version_id,),
+                ).fetchone()
+                if dataset_version is None:
+                    raise HTTPException(status_code=404, detail="Dataset version not found")
+            snapshot = {
+                "schema_version": 1,
+                "run": {"name": payload.name, "experiment_id": experiment_id},
+                "config": payload.config,
+                "model": dict(model_version) if model_version else None,
+                "dataset": dict(dataset_version) if dataset_version else None,
+            }
+            if snapshot["model"]:
+                snapshot["model"]["metadata_json"] = json.loads(snapshot["model"].pop("metadata_json"))
+                snapshot["model"]["sha256"] = snapshot["model"]["sha256"].lower()
+            if snapshot["dataset"]:
+                snapshot["dataset"]["metadata_json"] = json.loads(snapshot["dataset"].pop("metadata_json"))
+                snapshot["dataset"]["sha256"] = snapshot["dataset"]["sha256"].lower()
+            snapshot_json = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+            snapshot_sha256 = hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest()
             connection.execute(
                 """INSERT INTO runs(id,experiment_id,name,status,config_json,created_at)
                    VALUES(?,?,?,?,?,?)""",
                 (run_id, experiment_id, payload.name, "CREATED",
                  json.dumps(payload.config, sort_keys=True), created_at),
+            )
+            connection.execute(
+                """INSERT INTO run_snapshots(run_id,snapshot_json,snapshot_sha256,created_at)
+                   VALUES(?,?,?,?)""",
+                (run_id, snapshot_json, snapshot_sha256, created_at),
             )
             connection.execute(
                 "INSERT INTO tasks(id,run_id,status,created_at) VALUES(?,?,?,?)",
@@ -288,6 +498,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             "id": run_id, "experiment_id": experiment_id, "name": payload.name,
             "status": "CREATED", "config": payload.config,
             "task_id": task_id, "stage_id": stage_id, "created_at": created_at,
+            "snapshot_sha256": snapshot_sha256,
         }
 
     @app.post("/api/v1/runs/{run_id}/queue", status_code=status.HTTP_202_ACCEPTED)
@@ -407,6 +618,14 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Run not found")
         result = dict(row)
         result["config"] = json.loads(result.pop("config_json"))
+        with closing(connect(db_path)) as connection:
+            snapshot = connection.execute(
+                "SELECT snapshot_json,snapshot_sha256 FROM run_snapshots WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if snapshot is not None:
+            result["snapshot"] = json.loads(snapshot["snapshot_json"])
+            result["snapshot_sha256"] = snapshot["snapshot_sha256"]
         return result
 
     return app
