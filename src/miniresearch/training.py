@@ -20,6 +20,11 @@ class TrainingConfigurationError(ValueError):
 
 
 def _local_path(uri: str, label: str) -> Path:
+    if len(uri) >= 3 and uri[1] == ":" and uri[2] in {"/", "\\"}:
+        candidate = Path(uri).expanduser()
+        if candidate.is_symlink():
+            raise TrainingConfigurationError(f"{label} cannot be a symlink")
+        return candidate.resolve()
     parsed = urlparse(uri)
     if parsed.scheme not in {"", "file"} or parsed.netloc not in {"", "localhost"}:
         raise TrainingConfigurationError(
@@ -28,7 +33,10 @@ def _local_path(uri: str, label: str) -> Path:
     raw_path = unquote(parsed.path) if parsed.scheme == "file" else uri
     if parsed.scheme == "file" and len(raw_path) > 2 and raw_path[0] == "/" and raw_path[2] == ":":
         raw_path = raw_path[1:]
-    return Path(raw_path).expanduser().resolve()
+    candidate = Path(raw_path).expanduser()
+    if candidate.is_symlink():
+        raise TrainingConfigurationError(f"{label} cannot be a symlink")
+    return candidate.resolve()
 
 
 def hash_directory(directory: Path) -> str:
