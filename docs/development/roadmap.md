@@ -20,14 +20,14 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 - [x] Monotonic fencing token validation
 - [x] Heartbeat and lease expiry
 - [x] Cancellation request versus confirmed stop
-- [ ] Restart reconciliation without unsafe duplicate execution
+- [x] Explicit operator-confirmed restart reconciliation; automatic process-state detection remains out of scope
 
 ## Milestone 2 — Worker process
 
-- [ ] Worker process lifecycle and IPC contract
+- [x] Worker process lifecycle and child-process result IPC
 - [ ] CPU/RAM/disk limits and configurable concurrency
-- [ ] Worker independent from a specific Training Engine
-- [ ] Process supervision and graceful shutdown
+- [x] Executor interface decoupled from the Worker lifecycle
+- [x] Child-process supervision, cooperative cancellation, and forced termination after a grace period
 
 ## Milestone 3 — Compute Provider adapters
 
