@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from miniresearch.artifacts import ArtifactIntegrityError, ArtifactStore
+from miniresearch.artifacts import ArtifactIntegrityError, ArtifactRef, ArtifactStore
 from miniresearch.checkpoints import CheckpointCompatibilityError, CheckpointManager
 
 
@@ -84,8 +84,4 @@ def test_checkpoint_manifest_is_written_as_json_and_archive_is_verifiable(tmp_pa
 
     restored = manager.read(manifest.checkpoint_id)
     assert restored == manifest
-    assert manager.store.resolve(
-        __import__("miniresearch.artifacts", fromlist=["ArtifactRef"]).ArtifactRef(
-            **manifest.artifact
-        )
-    ).is_file()
+    assert manager.store.resolve(ArtifactRef(**manifest.artifact)).is_file()
