@@ -83,3 +83,61 @@ def test_expired_active_lease_blocks_duplicate_claim(tmp_path):
         )
         assert blocked.status_code == 200
         assert blocked.json() is None
+
+
+
+def test_expired_job_requires_explicit_stop_confirmation_before_retry(tmp_path):
+    app = create_app(tmp_path / "recovery.sqlite3")
+    with TestClient(app) as client:
+        run_id = _create_queued_run(client)
+        claim = client.post(
+            "/api/v1/workers/claim",
+            json={"worker_id": "worker-lost", "lease_seconds": 60},
+        ).json()
+        job_id = claim["compute_job_id"]
+
+        premature = client.post(
+            f"/api/v1/compute-jobs/{job_id}/reconcile",
+            json={"execution_stopped": True, "reason": "Checking guard"},
+        )
+        assert premature.status_code == 409
+
+        with closing(connect(app.state.database_path)) as connection, write_transaction(connection):
+            connection.execute(
+                "UPDATE worker_leases SET expires_at='2000-01-01T00:00:00+00:00' WHERE id=?",
+                (claim["lease_id"],),
+            )
+
+        unconfirmed = client.post(
+            f"/api/v1/compute-jobs/{job_id}/reconcile",
+            json={"execution_stopped": False, "reason": "Process state unknown"},
+        )
+        assert unconfirmed.status_code == 409
+        assert client.post(f"/api/v1/runs/{run_id}/retry").status_code == 409
+
+        reconciled = client.post(
+            f"/api/v1/compute-jobs/{job_id}/reconcile",
+            json={"execution_stopped": True, "reason": "Process exit verified locally"},
+        )
+        assert reconciled.status_code == 200
+        assert reconciled.json()["status"] == "RECOVERING"
+        assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "RECOVERING"
+
+        retry = client.post(f"/api/v1/runs/{run_id}/retry")
+        assert retry.status_code == 202
+        retried = retry.json()
+        assert retried["retry_number"] == 2
+        assert retried["compute_job_id"] != job_id
+        assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "QUEUED"
+
+        stale_heartbeat = client.post(
+            f"/api/v1/compute-jobs/{job_id}/heartbeat",
+            json={"worker_id": "worker-lost", "fencing_token": claim["fencing_token"]},
+        )
+        assert stale_heartbeat.status_code == 409
+
+        next_claim = client.post(
+            "/api/v1/workers/claim", json={"worker_id": "worker-retry"}
+        ).json()
+        assert next_claim["compute_job_id"] == retried["compute_job_id"]
+        assert next_claim["fencing_token"] == claim["fencing_token"] + 1
