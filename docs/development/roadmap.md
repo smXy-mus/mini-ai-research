@@ -47,7 +47,9 @@ Implementation is incremental. Each milestone must have tests and a reviewable d
 
 ## Milestone 5 — Training and evaluation
 
-- [ ] Dataset and model versioning
+- [x] Dataset and model metadata registries with immutable, SHA-256-addressed versions
+- [x] Immutable Run configuration snapshots pinning exact model/dataset versions
+- [ ] Artifact-backed model and dataset ingestion/validation
 - [ ] Training Engine adapter
 - [ ] First end-to-end SFT + LoRA experiment
 - [ ] Evaluation datasets and reports
