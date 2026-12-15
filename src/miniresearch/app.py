@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from miniresearch import __version__
+from miniresearch.cancellation import cancellation_requested, confirm_job_stopped, request_run_cancellation
 from miniresearch.coordination import claim_next_job, complete_job, heartbeat, queue_run
 from miniresearch.database import connect, initialize_database, write_transaction
 
@@ -57,6 +58,11 @@ class WorkerCompletion(BaseModel):
     worker_id: str = Field(min_length=1, max_length=120)
     fencing_token: int = Field(ge=1)
     outcome: Literal["SUCCEEDED", "FAILED"]
+
+
+class WorkerIdentity(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    fencing_token: int = Field(ge=1)
 
 
 def create_app(database_path: Path | None = None) -> FastAPI:
@@ -287,6 +293,17 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         return result
 
+    @app.post("/api/v1/runs/{run_id}/cancel")
+    def cancel_run(run_id: str) -> dict[str, Any]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                result = request_run_cancellation(connection, run_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return result
+
     @app.post("/api/v1/workers/claim")
     def worker_claim(payload: WorkerClaim) -> dict[str, Any] | None:
         with closing(connect(db_path)) as connection, write_transaction(connection):
@@ -303,6 +320,32 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             except (PermissionError, TimeoutError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"lease_expires_at": expiry}
+
+    @app.get("/api/v1/compute-jobs/{compute_job_id}/cancellation")
+    def worker_cancellation(
+        compute_job_id: str, payload: WorkerIdentity
+    ) -> dict[str, bool]:
+        with closing(connect(db_path)) as connection:
+            try:
+                requested = cancellation_requested(
+                    connection, compute_job_id, payload.worker_id, payload.fencing_token
+                )
+            except PermissionError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"cancel_requested": requested}
+
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/stop-confirmed")
+    def worker_stop_confirmed(
+        compute_job_id: str, payload: WorkerIdentity
+    ) -> dict[str, str]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                confirm_job_stopped(
+                    connection, compute_job_id, payload.worker_id, payload.fencing_token
+                )
+            except (PermissionError, ValueError) as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"status": "CANCELLED"}
 
     @app.post("/api/v1/compute-jobs/{compute_job_id}/complete")
     def worker_complete(compute_job_id: str, payload: WorkerCompletion) -> dict[str, str]:
