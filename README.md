@@ -11,3 +11,40 @@ Implementation is developed on feature branches. The `main` branch is reserved a
 ## Development
 
 See `docs/` for architecture and development documentation. The first implementation milestone will establish the application foundation and automated checks before adding training execution.
+
+
+## Queue and claim a Run
+
+After creating a Run, queue it:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/runs/RUN_ID/queue
+```
+
+A local Worker can claim one queued Compute Job:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/workers/claim \
+  -H "Content-Type: application/json" \
+  -d '{"worker_id":"local-worker-1","lease_seconds":60}'
+```
+
+The response contains the Compute Job ID and fencing token. The Worker must retain both and send the token with every heartbeat and completion report.
+
+Heartbeat:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/heartbeat \
+  -H "Content-Type: application/json" \
+  -d '{"worker_id":"local-worker-1","fencing_token":1,"lease_seconds":60}'
+```
+
+Report completion only after the actual execution process has stopped:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/compute-jobs/COMPUTE_JOB_ID/complete \
+  -H "Content-Type: application/json" \
+  -d '{"worker_id":"local-worker-1","fencing_token":1,"outcome":"SUCCEEDED"}'
+```
+
+An expired active lease is deliberately not reclaimed automatically. It blocks another claim until a future reconciliation flow can confirm that the previous execution has stopped. These endpoints are a coordination API, not a finished Worker implementation.
