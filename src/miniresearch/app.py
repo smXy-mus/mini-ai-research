@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from miniresearch import __version__
 from miniresearch.cancellation import cancellation_requested, confirm_job_stopped, request_run_cancellation
-from miniresearch.coordination import claim_next_job, complete_job, heartbeat, queue_run
+from miniresearch.coordination import (\n    claim_next_job, complete_job, heartbeat, queue_run,\n    reconcile_expired_job, retry_recovered_run,\n)
 from miniresearch.database import connect, initialize_database, write_transaction
 
 
@@ -308,6 +308,31 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     def worker_claim(payload: WorkerClaim) -> dict[str, Any] | None:
         with closing(connect(db_path)) as connection, write_transaction(connection):
             return claim_next_job(connection, payload.worker_id, payload.lease_seconds)
+
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/reconcile")
+    def reconcile_compute_job(
+        compute_job_id: str, payload: RecoveryConfirmation
+    ) -> dict[str, str]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                result = reconcile_expired_job(
+                    connection, compute_job_id, payload.execution_stopped, payload.reason
+                )
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return result
+
+    @app.post("/api/v1/runs/{run_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+    def retry_run(run_id: str) -> dict[str, Any]:
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            try:
+                return retry_recovered_run(connection, run_id)
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/api/v1/compute-jobs/{compute_job_id}/heartbeat")
     def worker_heartbeat(compute_job_id: str, payload: WorkerHeartbeat) -> dict[str, str]:
