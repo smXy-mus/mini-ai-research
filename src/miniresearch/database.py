@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 
@@ -54,7 +54,7 @@ def connect(database_path: Path) -> sqlite3.Connection:
 def initialize_database(database_path: Path) -> None:
     """Create the database directory and initialize schema/WAL mode."""
     database_path.parent.mkdir(parents=True, exist_ok=True)
-    with connect(database_path) as connection:
+    with closing(connect(database_path)) as connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA)
 
