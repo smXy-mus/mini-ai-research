@@ -112,6 +112,42 @@ class CheckpointManager:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return CheckpointManifest(**payload)
 
+    def restore_training_checkpoint(
+        self,
+        checkpoint_id: str,
+        destination: Path,
+        expected_compatibility: dict[str, object],
+    ) -> Path:
+        """Verify compatibility and safely extract a training checkpoint for Trainer resume."""
+        manifest = self.validate_resume(checkpoint_id, expected_compatibility)
+        reference = ArtifactRef(**manifest.artifact)
+        archive_path = self.store.resolve(reference)
+        destination = destination.expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+        restore_path = destination / f"checkpoint-{manifest.step}"
+        if restore_path.exists():
+            raise FileExistsError(f"Resume destination already exists: {restore_path}")
+        temporary = destination / f".{manifest.checkpoint_id}.extracting"
+        temporary.mkdir()
+        try:
+            with zipfile.ZipFile(archive_path, "r") as bundle:
+                for member in bundle.infolist():
+                    member_path = Path(member.filename)
+                    if member_path.is_absolute() or ".." in member_path.parts:
+                        raise ValueError("Checkpoint archive contains an unsafe path")
+                    unix_mode = member.external_attr >> 16
+                    if unix_mode & 0o170000 == 0o120000:
+                        raise ValueError("Checkpoint archive cannot contain symlinks")
+                bundle.extractall(temporary)
+            os.replace(temporary, restore_path)
+            return restore_path
+        except Exception:
+            if temporary.exists():
+                import shutil
+
+                shutil.rmtree(temporary)
+            raise
+
     def validate_resume(
         self, checkpoint_id: str, expected_compatibility: dict[str, object]
     ) -> CheckpointManifest:
