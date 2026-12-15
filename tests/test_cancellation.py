@@ -62,3 +62,23 @@ def test_worker_cannot_confirm_stop_before_cancel_request(tmp_path):
             json={"worker_id": "worker-a", "fencing_token": claim["fencing_token"]},
         )
         assert response.status_code == 409
+
+
+
+def test_worker_completion_after_cancel_request_is_recorded(tmp_path):
+    with TestClient(create_app(tmp_path / "cancel-race.sqlite3")) as client:
+        run_id = _queued_run(client)
+        claim = client.post(
+            "/api/v1/workers/claim", json={"worker_id": "worker-race"}
+        ).json()
+        identity = {"worker_id": "worker-race", "fencing_token": claim["fencing_token"]}
+
+        requested = client.post(f"/api/v1/runs/{run_id}/cancel")
+        assert requested.json()["status"] == "CANCEL_REQUESTED"
+
+        completed = client.post(
+            f"/api/v1/compute-jobs/{claim['compute_job_id']}/complete",
+            json={**identity, "outcome": "SUCCEEDED"},
+        )
+        assert completed.status_code == 200
+        assert client.get(f"/api/v1/runs/{run_id}").json()["status"] == "SUCCEEDED"
