@@ -105,3 +105,29 @@ def test_training_checkpoint_can_be_restored_after_compatibility_check(tmp_path)
         manager.restore_training_checkpoint(
             manifest.checkpoint_id, tmp_path / "resume", compatibility
         )
+
+
+
+def test_training_checkpoint_can_resume_in_a_new_run_with_same_compatibility(tmp_path):
+    source = tmp_path / "checkpoint"
+    source.mkdir()
+    (source / "trainer_state.json").write_text('{"global_step":9}', encoding="utf-8")
+    manager = CheckpointManager(tmp_path / "checkpoint-store")
+    compatibility = {
+        "model_sha256": "a" * 64,
+        "dataset_sha256": "b" * 64,
+        "training_config_sha256": "c" * 64,
+        "torch_version": "2.x",
+        "world_size": 1,
+        "run_id": "original-run",
+    }
+    manifest = manager.create(source, "TRAINING", 9, compatibility)
+    expected = {**compatibility, "run_id": "resumed-run"}
+    restored = manager.restore_training_checkpoint(
+        manifest.checkpoint_id, tmp_path / "resume", expected
+    )
+    assert (restored / "trainer_state.json").is_file()
+    with pytest.raises(CheckpointCompatibilityError, match="mismatch"):
+        manager.validate_resume(
+            manifest.checkpoint_id, {**expected, "dataset_sha256": "d" * 64}
+        )
