@@ -325,3 +325,16 @@ def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
         inherited = client.get(f"/api/v1/runs/{resumed['id']}/checkpoints").json()
         assert [item["checkpoint_id"] for item in inherited] == [manifest.checkpoint_id]
         assert client.get("/api/v1/runs/not-a-run/checkpoints").status_code == 404
+
+
+
+def test_web_panel_exposes_metrics_and_checkpoint_resume_controls(tmp_path):
+    app = create_app(tmp_path / "run-monitor.sqlite3")
+    with TestClient(app) as client:
+        html = client.get("/").text
+        assert 'data-monitor="' in html
+        assert "/metrics" in html
+        assert "/checkpoints" in html
+        assert "resumeFromCheckpoint" in html
+        assert "Loss history reported by the Worker" in html
+        assert "Resume from here" in html
