@@ -137,7 +137,11 @@ The Run dialog now creates and pins a local model version and JSONL dataset vers
    ```
 5. Return to Runs and refresh. The status should move from QUEUED to RUNNING and then SUCCEEDED or FAILED. The Worker terminal contains training errors. Checkpoints are written under the configured checkpoint directory.
 
-The UI currently exposes the first supported SFT + LoRA configuration only. It does not yet show per-step loss/progress, browse checkpoints, or upload artifacts. A real model run still needs to be validated on the target PC; do not assume GPU acceleration until the installed PyTorch build and hardware are checked.
+The Web Panel exposes the first supported SFT + LoRA configuration, per-Run loss metrics, and checkpoint inventory. Open **Metrics / checkpoints** on a Run to inspect its loss curve and saved states. A real model run still needs to be validated on the target PC; do not assume GPU acceleration until the installed PyTorch build and hardware are checked.
+
+When resuming from a **TRAINING** checkpoint, use **Resume from here**. The panel creates a new Run pinned to the same model and dataset versions and queues it with the selected checkpoint ID. The Worker verifies model, dataset, training configuration, framework versions, and world size before restoring optimizer state. The original and resumed Runs remain separate history records. **MODEL** checkpoints contain weights only and are not resumable training states.
+
+The Worker reports step, epoch, loss, and learning rate through the Control Plane. The Web Panel refreshes the selected Run's metrics on its normal polling cycle. The Control Plane and Worker must use the same `MINIRESEARCH_CHECKPOINT_DIR`; when unset, both use `data/checkpoints`.
 
 ### Optional SFT + LoRA engine
 
