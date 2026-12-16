@@ -387,3 +387,9 @@ def test_model_version_accepts_only_verified_immutable_artifact_uploads(tmp_path
             content=model_bytes,
         )
         assert repeated.json()["status"] == "already_published"
+
+        replacement = client.put(
+            f"/api/v1/artifacts/model/{version['id']}",
+            content=b"replacement bytes are not allowed",
+        )
+        assert replacement.status_code == 409
