@@ -30,7 +30,12 @@ class WorkerAPIError(RuntimeError):
 class Executor(Protocol):
     """Contract implemented by a trusted training-engine adapter."""
 
-    def execute(self, job: dict[str, Any], cancellation_event: Any) -> str:
+    def execute(
+        self,
+        job: dict[str, Any],
+        cancellation_event: Any,
+        report_progress: Callable[..., None] | None = None,
+    ) -> str:
         """Execute one job and return SUCCEEDED or FAILED."""
 
 
