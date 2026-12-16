@@ -125,7 +125,7 @@ Download a published artifact with `GET /api/v1/artifacts/{model|dataset}/{versi
 
 ### Artifact-backed training inputs
 
-The Worker receives artifact references alongside the immutable Run snapshot. The Control Plane and Worker must point to the same local artifact store using `MINIRESEARCH_ARTIFACT_DIR` (default `data/artifacts`).
+The Worker receives artifact references alongside the immutable Run snapshot. The Control Plane and Worker must point to the same local artifact store using `MINIRESEARCH_ARTIFACT_DIR` (default `data/artifacts`). Runs that use `local-upload://` sources or `transformers-zip` model versions cannot be queued until their required artifacts have been published.
 
 - Dataset: upload the exact JSONL bytes; the artifact SHA-256 must equal the dataset version SHA-256.
 - Model: register the deterministic directory digest from the extracted Transformers folder and set the version format to `transformers-zip`. ZIP the folder contents with `config.json` at the archive root. Upload the ZIP with `X-Artifact-SHA256` set to the ZIP file digest; the Worker extracts it into a verified cache and checks the extracted directory digest against the model version.
