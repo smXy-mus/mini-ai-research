@@ -553,12 +553,21 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 f"SELECT sha256 FROM {binding_table} WHERE {id_column}=?", (version_id,)
             ).fetchone()
         expected_sha256 = version["sha256"].lower()
-        if existing is not None:
-            if existing["sha256"] == expected_sha256:
-                return {"status": "already_published", "sha256": expected_sha256}
-            raise HTTPException(status_code=409, detail="Version already has a different immutable artifact")
-
         max_bytes = int(os.environ.get("MINIRESEARCH_MAX_ARTIFACT_BYTES", str(8 * 1024**3)))
+        if existing is not None:
+            if existing["sha256"] != expected_sha256:
+                raise HTTPException(status_code=409, detail="Version already has a different immutable artifact")
+            repeated_digest = hashlib.sha256()
+            repeated_size = 0
+            async for chunk in request.stream():
+                repeated_size += len(chunk)
+                if repeated_size > max_bytes:
+                    raise HTTPException(status_code=413, detail="Artifact exceeds configured upload limit")
+                repeated_digest.update(chunk)
+            if repeated_digest.hexdigest() != expected_sha256:
+                raise HTTPException(status_code=409, detail="Published artifact is immutable; uploaded bytes differ")
+            return {"status": "already_published", "sha256": expected_sha256}
+
         content_length = request.headers.get("content-length")
         if content_length:
             try:
