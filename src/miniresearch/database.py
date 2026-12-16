@@ -91,6 +91,27 @@ CREATE TABLE IF NOT EXISTS run_snapshots (
  created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS artifact_objects (
+ sha256 TEXT PRIMARY KEY, size_bytes INTEGER NOT NULL CHECK(size_bytes >= 0),
+ storage_path TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_version_artifacts (
+ model_version_id TEXT PRIMARY KEY REFERENCES model_versions(id),
+ sha256 TEXT NOT NULL REFERENCES artifact_objects(sha256), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dataset_version_artifacts (
+ dataset_version_id TEXT PRIMARY KEY REFERENCES dataset_versions(id),
+ sha256 TEXT NOT NULL REFERENCES artifact_objects(sha256), created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS model_version_artifacts_no_update
+ BEFORE UPDATE ON model_version_artifacts BEGIN SELECT RAISE(ABORT, 'artifact bindings are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS model_version_artifacts_no_delete
+ BEFORE DELETE ON model_version_artifacts BEGIN SELECT RAISE(ABORT, 'artifact bindings are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS dataset_version_artifacts_no_update
+ BEFORE UPDATE ON dataset_version_artifacts BEGIN SELECT RAISE(ABORT, 'artifact bindings are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS dataset_version_artifacts_no_delete
+ BEFORE DELETE ON dataset_version_artifacts BEGIN SELECT RAISE(ABORT, 'artifact bindings are immutable'); END;
+
 CREATE TRIGGER IF NOT EXISTS model_versions_no_update
  BEFORE UPDATE ON model_versions BEGIN SELECT RAISE(ABORT, 'model versions are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS model_versions_no_delete
