@@ -87,6 +87,15 @@ class WorkerHeartbeat(BaseModel):
     lease_seconds: int = Field(default=60, ge=10, le=3600)
 
 
+class WorkerProgress(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    fencing_token: int = Field(ge=1)
+    step: int = Field(ge=0)
+    epoch: float | None = Field(default=None, ge=0)
+    loss: float | None = None
+    learning_rate: float | None = Field(default=None, ge=0)
+
+
 class WorkerCompletion(BaseModel):
     worker_id: str = Field(min_length=1, max_length=120)
     fencing_token: int = Field(ge=1)
@@ -564,6 +573,53 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             except (PermissionError, TimeoutError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {"lease_expires_at": expiry}
+
+    @app.post("/api/v1/compute-jobs/{compute_job_id}/progress")
+    def worker_progress(compute_job_id: str, payload: WorkerProgress) -> dict[str, Any]:
+        import math
+
+        for label, value in (("loss", payload.loss), ("epoch", payload.epoch), ("learning_rate", payload.learning_rate)):
+            if value is not None and not math.isfinite(value):
+                raise HTTPException(status_code=422, detail=f"{label} must be finite")
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            lease = connection.execute(
+                """SELECT wl.task_id,wl.worker_id,wl.fencing_token,wl.expires_at,
+                          t.run_id,cj.status
+                   FROM worker_leases wl
+                   JOIN tasks t ON t.id=wl.task_id
+                   JOIN compute_jobs cj ON cj.id=wl.compute_job_id
+                   WHERE wl.compute_job_id=? AND wl.active=1""",
+                (compute_job_id,),
+            ).fetchone()
+            if lease is None or lease["worker_id"] != payload.worker_id or lease["fencing_token"] != payload.fencing_token:
+                raise HTTPException(status_code=409, detail="Worker lease or fencing token is no longer active")
+            if lease["expires_at"] <= utc_now() or lease["status"] != "RUNNING":
+                raise HTTPException(status_code=409, detail="Worker lease expired or job is not running")
+            connection.execute(
+                """INSERT INTO training_metrics
+                   (run_id,compute_job_id,step,epoch,loss,learning_rate,created_at)
+                   VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(compute_job_id,step) DO UPDATE SET
+                     epoch=excluded.epoch,loss=excluded.loss,
+                     learning_rate=excluded.learning_rate,created_at=excluded.created_at""",
+                (lease["run_id"],compute_job_id,payload.step,payload.epoch,payload.loss,payload.learning_rate,utc_now()),
+            )
+        return {"status":"recorded","run_id":lease["run_id"],"step":payload.step}
+
+    @app.get("/api/v1/runs/{run_id}/metrics")
+    def run_metrics(run_id: str, limit: int = 500) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 2000))
+        with closing(connect(db_path)) as connection:
+            exists = connection.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Run not found")
+            rows = connection.execute(
+                """SELECT step,epoch,loss,learning_rate,created_at
+                   FROM training_metrics WHERE run_id=?
+                   ORDER BY step DESC LIMIT ?""",
+                (run_id,safe_limit),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
 
     @app.post("/api/v1/compute-jobs/{compute_job_id}/cancellation")
     def worker_cancellation(
