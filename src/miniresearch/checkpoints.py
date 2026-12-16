@@ -165,7 +165,7 @@ class CheckpointManager:
         differences = {
             key: (manifest.compatibility.get(key), value)
             for key, value in expected_compatibility.items()
-            if manifest.compatibility.get(key) != value
+            if key != "run_id" and manifest.compatibility.get(key) != value
         }
         if differences:
             raise CheckpointCompatibilityError(
