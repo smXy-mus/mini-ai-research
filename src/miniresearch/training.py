@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -275,11 +276,17 @@ class SFTLoRAExecutor:
                     loss = logs.get("loss")
                     learning_rate = logs.get("learning_rate")
                     epoch = logs.get("epoch")
+                    def finite_or_none(value: Any) -> float | None:
+                        if value is None:
+                            return None
+                        number = float(value)
+                        return number if math.isfinite(number) else None
+
                     report_progress(
                         step=int(state.global_step),
-                        epoch=float(epoch) if epoch is not None else None,
-                        loss=float(loss) if loss is not None else None,
-                        learning_rate=float(learning_rate) if learning_rate is not None else None,
+                        epoch=finite_or_none(epoch),
+                        loss=finite_or_none(loss),
+                        learning_rate=finite_or_none(learning_rate),
                     )
                 return control
 
