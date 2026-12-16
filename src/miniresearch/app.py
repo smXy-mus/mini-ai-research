@@ -606,6 +606,35 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             )
         return {"status":"recorded","run_id":lease["run_id"],"step":payload.step}
 
+    @app.get("/api/v1/runs/{run_id}/checkpoints")
+    def run_checkpoints(run_id: str) -> list[dict[str, Any]]:
+        with closing(connect(db_path)) as connection:
+            exists = connection.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Run not found")
+        from miniresearch.checkpoints import CheckpointManager
+
+        root = Path(os.environ.get("MINIRESEARCH_CHECKPOINT_DIR", "data/checkpoints"))
+        manager = CheckpointManager(root)
+        items: list[dict[str, Any]] = []
+        for manifest_path in manager.manifests.glob("*.json"):
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                continue
+            try:
+                manifest = manager.read(manifest_path.stem)
+            except (OSError, ValueError, TypeError):
+                continue
+            if manifest.compatibility.get("run_id") != run_id:
+                continue
+            items.append({
+                "checkpoint_id": manifest.checkpoint_id,
+                "checkpoint_type": manifest.checkpoint_type,
+                "step": manifest.step,
+                "created_at": manifest.created_at,
+                "resumable": manifest.checkpoint_type == "TRAINING",
+            })
+        return sorted(items, key=lambda item: (item["step"], item["created_at"]))
+
     @app.get("/api/v1/runs/{run_id}/metrics")
     def run_metrics(run_id: str, limit: int = 500) -> list[dict[str, Any]]:
         safe_limit = max(1, min(limit, 2000))
