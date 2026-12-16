@@ -9,10 +9,15 @@ import hashlib
 import importlib.metadata
 import json
 import math
-from pathlib import Path
+import os
+import shutil
+import stat
+import zipfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from miniresearch.artifacts import ArtifactRef, ArtifactStore
 from miniresearch.checkpoints import CheckpointManager
 
 
@@ -64,6 +69,87 @@ def hash_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+
+def _resolve_artifact_ref(artifact: dict[str, Any], store: ArtifactStore) -> Path:
+    try:
+        reference = ArtifactRef(
+            sha256=str(artifact["sha256"]),
+            size_bytes=int(artifact["size_bytes"]),
+            storage_path=str(artifact["storage_path"]),
+        )
+        return store.resolve(reference)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise TrainingConfigurationError(f"Registered artifact is invalid: {exc}") from exc
+
+
+def _extract_transformers_zip(
+    archive_path: Path,
+    expected_model_sha256: str,
+    cache_root: Path,
+) -> Path:
+    """Extract a root-layout Transformers ZIP without allowing traversal or symlinks."""
+    destination = cache_root / expected_model_sha256
+    if destination.exists():
+        if destination.is_symlink() or not destination.is_dir():
+            raise TrainingConfigurationError("Cached model extraction is not a regular directory")
+        if hash_directory(destination) != expected_model_sha256:
+            raise TrainingConfigurationError("Cached model extraction failed its pinned directory digest")
+        return destination
+
+    cache_root.mkdir(parents=True, exist_ok=True)
+    staging = cache_root / f".{expected_model_sha256}.extracting"
+    if staging.exists():
+        if staging.is_symlink():
+            raise TrainingConfigurationError("Model extraction staging path cannot be a symlink")
+        shutil.rmtree(staging)
+    staging.mkdir()
+    max_entries = int(os.environ.get("MINIRESEARCH_MAX_MODEL_ARCHIVE_ENTRIES", "100000"))
+    max_unpacked = int(os.environ.get("MINIRESEARCH_MAX_MODEL_UNPACK_BYTES", str(64 * 1024**3)))
+    total_size = 0
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            entries = archive.infolist()
+            if len(entries) > max_entries:
+                raise TrainingConfigurationError("Model archive contains too many entries")
+            for entry in entries:
+                name = entry.filename
+                relative = PurePosixPath(name)
+                if (
+                    not name
+                    or "\\" in name
+                    or relative.is_absolute()
+                    or any(part in {"", ".", ".."} for part in relative.parts)
+                    or (relative.parts and ":" in relative.parts[0])
+                ):
+                    raise TrainingConfigurationError("Model archive contains an unsafe path")
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode) or (mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))):
+                    raise TrainingConfigurationError("Model archive contains a link or special file")
+                total_size += entry.file_size
+                if total_size > max_unpacked:
+                    raise TrainingConfigurationError("Model archive exceeds the unpacked size limit")
+                target = staging.joinpath(*relative.parts)
+                if staging not in target.resolve().parents and target.resolve() != staging:
+                    raise TrainingConfigurationError("Model archive path escapes extraction directory")
+                if entry.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+        if not (staging / "config.json").is_file():
+            raise TrainingConfigurationError("Transformers ZIP must contain config.json at its archive root")
+        if hash_directory(staging) != expected_model_sha256:
+            raise TrainingConfigurationError("Extracted model directory SHA-256 does not match the pinned model version")
+        os.replace(staging, destination)
+        return destination
+    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+        raise TrainingConfigurationError(f"Could not safely extract model archive: {exc}") from exc
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _training_config(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -176,12 +262,30 @@ class SFTLoRAExecutor:
         if not model_version or not dataset_version:
             raise TrainingConfigurationError("SFT + LoRA requires pinned model and dataset versions")
 
-        model_dir = _local_path(model_version["source_uri"], "Model source")
-        dataset_file = _local_path(dataset_version["source_uri"], "Dataset source")
+        artifact_root = Path(os.environ.get("MINIRESEARCH_ARTIFACT_DIR", "data/artifacts"))
+        artifact_store = ArtifactStore(artifact_root)
+        model_artifact = model_version.get("artifact")
+        dataset_artifact = dataset_version.get("artifact")
+
+        if model_artifact:
+            if model_version.get("format") != "transformers-zip":
+                raise TrainingConfigurationError("Artifact-backed model versions must use format='transformers-zip'")
+            archive_path = _resolve_artifact_ref(model_artifact, artifact_store)
+            model_dir = _extract_transformers_zip(
+                archive_path, model_version["sha256"],
+                self.checkpoint_manager.root / "resolved-models",
+            )
+        else:
+            if model_version.get("format") not in {"transformers", "hf-transformers", "safetensors"}:
+                raise TrainingConfigurationError("Model format must describe a Transformers directory")
+            model_dir = _local_path(model_version["source_uri"], "Model source")
+
+        dataset_file = (
+            _resolve_artifact_ref(dataset_artifact, artifact_store)
+            if dataset_artifact else _local_path(dataset_version["source_uri"], "Dataset source")
+        )
         if not model_dir.is_dir() or not dataset_file.is_file():
             raise TrainingConfigurationError("Model directory or dataset file is missing")
-        if model_version.get("format") not in {"transformers", "hf-transformers", "safetensors"}:
-            raise TrainingConfigurationError("Model format must describe a Transformers model directory")
         if dataset_version.get("format") != "jsonl":
             raise TrainingConfigurationError("Dataset format must be jsonl")
 
