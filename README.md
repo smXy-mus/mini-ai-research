@@ -107,6 +107,22 @@ When creating a Run, pass `model_version_id` and/or `dataset_version_id` alongsi
 
 **Scope limit:** this is a metadata registry, not an artifact uploader or validator. It does not download remote URIs, prove that a supplied digest matches a file, or automatically connect registry versions to the content-addressed Artifact Store. Artifact ingestion and the registry-to-store publication workflow remain future work. Treat source URIs as descriptive metadata, not as instructions for the Control Plane to fetch arbitrary URLs.
 
+## Verified artifact upload API
+
+Model and dataset versions can now receive an immutable uploaded artifact. The upload is streamed to a temporary file, checked against the SHA-256 already pinned in the version record, and only then published into the local content-addressed store. A version can be bound once; repeated upload requests leave the existing binding unchanged, and mismatched bytes are rejected before publication.
+
+The default store is `data/artifacts`. Set `MINIRESEARCH_ARTIFACT_DIR` consistently for the Control Plane and any local Worker that will consume the store. The default per-upload limit is 8 GiB; change it with `MINIRESEARCH_MAX_ARTIFACT_BYTES`. Keep the API on `127.0.0.1`; this upload endpoint is not authenticated for network exposure.
+
+PowerShell example (replace the version ID and file path; the version must already be registered with the exact file digest):
+
+```powershell
+curl.exe -X PUT "http://127.0.0.1:8000/api/v1/artifacts/dataset/DATASET_VERSION_ID" `
+  --data-binary "@C:\Datasets\train.jsonl"
+curl.exe "http://127.0.0.1:8000/api/v1/artifacts/dataset/DATASET_VERSION_ID/info"
+```
+
+Download a published artifact with `GET /api/v1/artifacts/{model|dataset}/{version_id}`. This slice provides verified storage and immutable registry bindings; automatically resolving uploaded model archives into Transformers directories and routing those objects into the SFT Worker is still a separate integration step.
+
 ## Artifact storage, checkpoints, and SFT + LoRA
 
 The local artifact store publishes files by verified SHA-256 into a content-addressed layout. Publication copies to a staging file, flushes it, verifies the digest, and atomically moves it into the object store. Existing objects are never overwritten.
