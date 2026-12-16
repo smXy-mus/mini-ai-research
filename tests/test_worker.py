@@ -17,6 +17,7 @@ class FakeAPI:
         self.completed = []
         self.confirmed = []
         self.heartbeats = 0
+        self.progress = []
 
     def claim(self, worker_id, lease_seconds):
         return self.job
@@ -29,6 +30,9 @@ class FakeAPI:
 
     def confirm_stopped(self, job):
         self.confirmed.append(job["compute_job_id"])
+
+    def report_progress(self, job, metric):
+        self.progress.append((job['compute_job_id'], metric))
 
     def complete(self, job, outcome):
         self.completed.append((job["compute_job_id"], outcome))
@@ -132,4 +136,19 @@ def test_worker_renews_lease_while_executor_is_running():
     )
     assert worker.run_once() is True
     assert api.heartbeats >= 1
+    assert api.completed == [("job-12345678", "SUCCEEDED")]
+
+
+
+class ReportingExecutor:
+    def execute(self, job, cancellation_event, report_progress):
+        report_progress(step=2, epoch=0.25, loss=1.5, learning_rate=0.0002)
+        report_progress(step=4, epoch=0.5, loss=0.9, learning_rate=0.0001)
+        return "SUCCEEDED"
+
+
+def test_worker_forwards_child_progress_before_completion():
+    api = FakeAPI()
+    assert _worker(api, ReportingExecutor()).run_once() is True
+    assert [metric["step"] for _, metric in api.progress] == [2, 4]
     assert api.completed == [("job-12345678", "SUCCEEDED")]
