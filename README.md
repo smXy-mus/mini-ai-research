@@ -123,6 +123,16 @@ curl.exe "http://127.0.0.1:8000/api/v1/artifacts/dataset/DATASET_VERSION_ID/info
 
 Download a published artifact with `GET /api/v1/artifacts/{model|dataset}/{version_id}`. This slice provides verified storage and immutable registry bindings; automatically resolving uploaded model archives into Transformers directories and routing those objects into the SFT Worker is still a separate integration step.
 
+### Artifact-backed training inputs
+
+The Worker receives artifact references alongside the immutable Run snapshot. The Control Plane and Worker must point to the same local artifact store using `MINIRESEARCH_ARTIFACT_DIR` (default `data/artifacts`).
+
+- Dataset: upload the exact JSONL bytes; the artifact SHA-256 must equal the dataset version SHA-256.
+- Model: register the deterministic directory digest from the extracted Transformers folder and set the version format to `transformers-zip`. ZIP the folder contents with `config.json` at the archive root. Upload the ZIP with `X-Artifact-SHA256` set to the ZIP file digest; the Worker extracts it into a verified cache and checks the extracted directory digest against the model version.
+- Model archive extraction rejects traversal paths, links and special files, excessive entry counts, and archives above the configured unpacked-size limit. Defaults: 100,000 entries and 64 GiB unpacked; configure with `MINIRESEARCH_MAX_MODEL_ARCHIVE_ENTRIES` and `MINIRESEARCH_MAX_MODEL_UNPACK_BYTES`.
+
+The archive digest and extracted model-directory digest are deliberately separate values. Do not use the ZIP digest as the model version's directory digest.
+
 ## Artifact storage, checkpoints, and SFT + LoRA
 
 The local artifact store publishes files by verified SHA-256 into a content-addressed layout. Publication copies to a staging file, flushes it, verifies the digest, and atomically moves it into the object store. Existing objects are never overwritten.
