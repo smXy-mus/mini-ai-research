@@ -115,6 +115,30 @@ The Checkpoint Manager distinguishes:
 - `MODEL`: final weights/tokenizer for inference or export; not sufficient to resume optimizer state.
 - `TRAINING`: a Trainer checkpoint bundle containing model/adapter, optimizer, scheduler, and trainer state where the engine saved them. Resume validates the pinned model and dataset digests, training-config fingerprint, framework versions, and world size before safe extraction.
 
+### Launch a training Run from the Web Panel
+
+The Run dialog now creates and pins a local model version and JSONL dataset version, configures the supported SFT + LoRA parameters, creates the Run snapshot, and queues it. It does not upload model weights through the browser; the Worker reads the local paths on the same PC.
+
+1. Prepare a local Transformers model folder and a UTF-8 JSONL dataset. Each dataset line must be a JSON object with a `text` field, for example:
+   ```json
+   {"text":"Q: What is a star?\\nA: A star is a luminous sphere of plasma."}
+   ```
+2. In the activated project virtual environment, calculate the exact digests (replace the paths):
+   ```powershell
+   python -c "from pathlib import Path; from miniresearch.training import hash_directory; print(hash_directory(Path(r'C:\\Models\\MyModel')))"
+   python -c "from pathlib import Path; from miniresearch.training import hash_file; print(hash_file(Path(r'C:\\Datasets\\train.jsonl')))"
+   ```
+3. In the Web Panel, open Projects, select a project and an experiment, open Runs, and choose **New run**. Enter the two local paths and the matching SHA-256 values, then set the training parameters. The form registers both immutable versions, creates the Run snapshot, and queues it.
+4. In a second PowerShell window, activate the same virtual environment and start the Worker with the SFT + LoRA executor:
+   ```powershell
+   $env:MINIRESEARCH_EXECUTOR = "sft_lora"
+   $env:MINIRESEARCH_CHECKPOINT_DIR = "data/checkpoints"
+   python -m miniresearch.worker
+   ```
+5. Return to Runs and refresh. The status should move from QUEUED to RUNNING and then SUCCEEDED or FAILED. The Worker terminal contains training errors. Checkpoints are written under the configured checkpoint directory.
+
+The UI currently exposes the first supported SFT + LoRA configuration only. It does not yet show per-step loss/progress, browse checkpoints, or upload artifacts. A real model run still needs to be validated on the target PC; do not assume GPU acceleration until the installed PyTorch build and hardware are checked.
+
 ### Optional SFT + LoRA engine
 
 PyTorch wheels depend on OS, Python version, and CPU/GPU/CUDA choice. Install a matching PyTorch build first using the official PyTorch installation selector, then install the project extra:
