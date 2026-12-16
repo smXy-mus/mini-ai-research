@@ -221,7 +221,8 @@ def test_worker_claim_receives_pinned_run_snapshot(tmp_path):
                 "dataset_version_id": dataset_version["id"],
             },
         ).json()
-        client.post(f"/api/v1/runs/{run['id']}/queue")
+        queued = client.post(f"/api/v1/runs/{run['id']}/queue")
+        assert queued.status_code == 202
         claim = client.post(
             "/api/v1/workers/claim", json={"worker_id": "snapshot-worker"}
         ).json()
@@ -446,6 +447,19 @@ def test_artifact_uploads_are_attached_to_worker_claim_snapshot(tmp_path, monkey
             },
         ).json()
 
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Artifact-backed run",
+                "config": {"method": "sft_lora"},
+                "model_version_id": model_version["id"],
+                "dataset_version_id": dataset_version["id"],
+            },
+        ).json()
+        not_ready = client.post(f"/api/v1/runs/{run['id']}/queue")
+        assert not_ready.status_code == 409
+        assert "artifact must be published" in not_ready.json()["detail"].lower()
+
         model_upload = client.put(
             f"/api/v1/artifacts/model/{model_version['id']}",
             content=model_archive_bytes,
@@ -458,15 +472,6 @@ def test_artifact_uploads_are_attached_to_worker_claim_snapshot(tmp_path, monkey
         )
         assert dataset_upload.status_code == 200, dataset_upload.text
 
-        run = client.post(
-            f"/api/v1/experiments/{experiment['id']}/runs",
-            json={
-                "name": "Artifact-backed run",
-                "config": {"method": "sft_lora"},
-                "model_version_id": model_version["id"],
-                "dataset_version_id": dataset_version["id"],
-            },
-        ).json()
         client.post(f"/api/v1/runs/{run['id']}/queue")
         claim = client.post(
             "/api/v1/workers/claim",
