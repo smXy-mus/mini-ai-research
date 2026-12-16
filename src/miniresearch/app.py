@@ -545,14 +545,25 @@ def create_app(database_path: Path | None = None) -> FastAPI:
 
         with closing(connect(db_path)) as connection:
             version = connection.execute(
-                f"SELECT sha256 FROM {version_table} WHERE id=?", (version_id,)
+                f"SELECT sha256,format FROM {version_table} WHERE id=?", (version_id,)
             ).fetchone()
             if version is None:
                 raise HTTPException(status_code=404, detail=f"{kind.title()} version not found")
             existing = connection.execute(
                 f"SELECT sha256 FROM {binding_table} WHERE {id_column}=?", (version_id,)
             ).fetchone()
-        expected_sha256 = version["sha256"].lower()
+        version_sha256 = version["sha256"].lower()
+        requested_artifact_sha256 = request.headers.get("x-artifact-sha256", "").lower()
+        if requested_artifact_sha256 and (
+            len(requested_artifact_sha256) != 64
+            or any(char not in "0123456789abcdef" for char in requested_artifact_sha256)
+        ):
+            raise HTTPException(status_code=400, detail="X-Artifact-SHA256 must be a 64-character hex digest")
+        expected_sha256 = requested_artifact_sha256 or version_sha256
+        if kind == "dataset" and expected_sha256 != version_sha256:
+            raise HTTPException(status_code=422, detail="Dataset artifact SHA-256 must match its version digest")
+        if kind == "model" and expected_sha256 != version_sha256 and version["format"] != "transformers-zip":
+            raise HTTPException(status_code=422, detail="Separate archive digest is supported only for transformers-zip models")
         max_bytes = int(os.environ.get("MINIRESEARCH_MAX_ARTIFACT_BYTES", str(8 * 1024**3)))
         if existing is not None:
             if existing["sha256"] != expected_sha256:
@@ -602,7 +613,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             if actual_sha256 != expected_sha256:
                 raise HTTPException(
                     status_code=422,
-                    detail="Uploaded bytes do not match the immutable version SHA-256",
+                    detail="Uploaded bytes do not match the declared artifact SHA-256",
                 )
             reference = store.publish_file(temporary_path, expected_sha256)
         finally:
