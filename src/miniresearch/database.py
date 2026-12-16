@@ -49,6 +49,18 @@ CREATE TABLE IF NOT EXISTS event_log (
  event_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_entity ON event_log(entity_type, entity_id, id);
+CREATE TABLE IF NOT EXISTS training_metrics (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id TEXT NOT NULL REFERENCES runs(id),
+ compute_job_id TEXT NOT NULL REFERENCES compute_jobs(id),
+ step INTEGER NOT NULL,
+ epoch REAL,
+ loss REAL,
+ learning_rate REAL,
+ created_at TEXT NOT NULL,
+ UNIQUE(compute_job_id, step)
+);
+CREATE INDEX IF NOT EXISTS idx_training_metrics_run ON training_metrics(run_id, step);
 
 CREATE TABLE IF NOT EXISTS model_records (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
