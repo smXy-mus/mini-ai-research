@@ -43,6 +43,31 @@ def queue_run(connection: sqlite3.Connection, run_id: str) -> dict:
     ).fetchone()
     if row is None:
         raise LookupError("Run not found")
+    snapshot_row = connection.execute(
+        "SELECT snapshot_json FROM run_snapshots WHERE run_id=?", (run_id,)
+    ).fetchone()
+    snapshot = json.loads(snapshot_row["snapshot_json"]) if snapshot_row else {}
+    model = snapshot.get("model")
+    dataset = snapshot.get("dataset")
+    required_artifacts = []
+    if model and (
+        model.get("format") == "transformers-zip"
+        or str(model.get("source_uri", "")).startswith("local-upload://")
+    ):
+        required_artifacts.append((
+            "SELECT 1 FROM model_version_artifacts WHERE model_version_id=?",
+            model["id"],
+            "Model artifact must be published before queueing this Run",
+        ))
+    if dataset and str(dataset.get("source_uri", "")).startswith("local-upload://"):
+        required_artifacts.append((
+            "SELECT 1 FROM dataset_version_artifacts WHERE dataset_version_id=?",
+            dataset["id"],
+            "Dataset artifact must be published before queueing this Run",
+        ))
+    for query, version_id, message in required_artifacts:
+        if connection.execute(query, (version_id,)).fetchone() is None:
+            raise ValueError(message)
     if (row["run_status"], row["task_status"], row["stage_status"]) != (
         "CREATED", "CREATED", "CREATED"
     ):
