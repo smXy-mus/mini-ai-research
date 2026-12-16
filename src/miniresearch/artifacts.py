@@ -99,6 +99,10 @@ class ArtifactStore:
         candidate = (self.root / reference.storage_path).resolve()
         if self.root not in candidate.parents:
             raise ValueError("Artifact reference escapes the configured storage root")
-        if not candidate.is_file() or sha256_file(candidate) != reference.sha256:
+        if (
+            not candidate.is_file()
+            or candidate.stat().st_size != reference.size_bytes
+            or sha256_file(candidate) != reference.sha256
+        ):
             raise ArtifactIntegrityError("Artifact is missing or failed checksum verification")
         return candidate
