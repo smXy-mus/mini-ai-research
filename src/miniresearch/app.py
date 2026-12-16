@@ -5,13 +5,14 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import uuid
 from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -22,6 +23,7 @@ from miniresearch.coordination import (
     claim_next_job, complete_job, heartbeat, queue_run,
     reconcile_expired_job, retry_recovered_run,
 )
+from miniresearch.artifacts import ArtifactRef, ArtifactStore
 from miniresearch.database import connect, initialize_database, write_transaction
 
 
@@ -531,6 +533,132 @@ def create_app(database_path: Path | None = None) -> FastAPI:
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
         return result
+
+    @app.put("/api/v1/artifacts/{kind}/{version_id}")
+    async def upload_version_artifact(kind: str, version_id: str, request: Request) -> dict[str, Any]:
+        """Stream bytes into the verified object store and immutably bind them to a version."""
+        if kind not in {"model", "dataset"}:
+            raise HTTPException(status_code=404, detail="Artifact kind must be model or dataset")
+        version_table = "model_versions" if kind == "model" else "dataset_versions"
+        binding_table = "model_version_artifacts" if kind == "model" else "dataset_version_artifacts"
+        id_column = "model_version_id" if kind == "model" else "dataset_version_id"
+
+        with closing(connect(db_path)) as connection:
+            version = connection.execute(
+                f"SELECT sha256 FROM {version_table} WHERE id=?", (version_id,)
+            ).fetchone()
+            if version is None:
+                raise HTTPException(status_code=404, detail=f"{kind.title()} version not found")
+            existing = connection.execute(
+                f"SELECT sha256 FROM {binding_table} WHERE {id_column}=?", (version_id,)
+            ).fetchone()
+        expected_sha256 = version["sha256"].lower()
+        if existing is not None:
+            if existing["sha256"] == expected_sha256:
+                return {"status": "already_published", "sha256": expected_sha256}
+            raise HTTPException(status_code=409, detail="Version already has a different immutable artifact")
+
+        max_bytes = int(os.environ.get("MINIRESEARCH_MAX_ARTIFACT_BYTES", str(8 * 1024**3)))
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > max_bytes:
+                    raise HTTPException(status_code=413, detail="Artifact exceeds configured upload limit")
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+
+        store = ArtifactStore(Path(os.environ.get("MINIRESEARCH_ARTIFACT_DIR", "data/artifacts")))
+        incoming = store.root / ".incoming"
+        incoming.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        digest = hashlib.sha256()
+        size_bytes = 0
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix="upload-", suffix=".part", dir=incoming, delete=False
+            ) as stream:
+                temporary_path = Path(stream.name)
+                async for chunk in request.stream():
+                    if not chunk:
+                        continue
+                    size_bytes += len(chunk)
+                    if size_bytes > max_bytes:
+                        raise HTTPException(status_code=413, detail="Artifact exceeds configured upload limit")
+                    digest.update(chunk)
+                    stream.write(chunk)
+                stream.flush()
+                os.fsync(stream.fileno())
+
+            actual_sha256 = digest.hexdigest()
+            if actual_sha256 != expected_sha256:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Uploaded bytes do not match the immutable version SHA-256",
+                )
+            reference = store.publish_file(temporary_path, expected_sha256)
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+        created_at = utc_now()
+        with closing(connect(db_path)) as connection, write_transaction(connection):
+            current = connection.execute(
+                f"SELECT sha256 FROM {binding_table} WHERE {id_column}=?", (version_id,)
+            ).fetchone()
+            if current is not None:
+                if current["sha256"] != reference.sha256:
+                    raise HTTPException(status_code=409, detail="Artifact binding was created concurrently")
+            else:
+                connection.execute(
+                    "INSERT OR IGNORE INTO artifact_objects(sha256,size_bytes,storage_path,created_at) VALUES(?,?,?,?)",
+                    (reference.sha256, reference.size_bytes, reference.storage_path, created_at),
+                )
+                connection.execute(
+                    f"INSERT INTO {binding_table}({id_column},sha256,created_at) VALUES(?,?,?)",
+                    (version_id, reference.sha256, created_at),
+                )
+                connection.execute(
+                    "INSERT INTO event_log(entity_type,entity_id,event_type,payload_json,created_at) VALUES(?,?,?,?,?)",
+                    (f"{kind.title()}Version", version_id, "ARTIFACT_PUBLISHED",
+                     json.dumps({"sha256": reference.sha256, "size_bytes": reference.size_bytes}), created_at),
+                )
+        return {
+            "status": "published",
+            "sha256": reference.sha256,
+            "size_bytes": reference.size_bytes,
+            "storage_path": reference.storage_path,
+        }
+
+    @app.get("/api/v1/artifacts/{kind}/{version_id}/info")
+    def get_version_artifact_info(kind: str, version_id: str) -> dict[str, Any]:
+        if kind not in {"model", "dataset"}:
+            raise HTTPException(status_code=404, detail="Artifact kind must be model or dataset")
+        binding_table = "model_version_artifacts" if kind == "model" else "dataset_version_artifacts"
+        id_column = "model_version_id" if kind == "model" else "dataset_version_id"
+        with closing(connect(db_path)) as connection:
+            row = connection.execute(
+                f"SELECT ao.sha256,ao.size_bytes,ao.storage_path,ao.created_at "
+                f"FROM {binding_table} b JOIN artifact_objects ao ON ao.sha256=b.sha256 "
+                f"WHERE b.{id_column}=?",
+                (version_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="No artifact is published for this version")
+        return dict(row)
+
+    @app.get("/api/v1/artifacts/{kind}/{version_id}")
+    def download_version_artifact(kind: str, version_id: str) -> FileResponse:
+        info = get_version_artifact_info(kind, version_id)
+        store = ArtifactStore(Path(os.environ.get("MINIRESEARCH_ARTIFACT_DIR", "data/artifacts")))
+        try:
+            path = store.resolve(ArtifactRef(
+                sha256=info["sha256"],
+                size_bytes=info["size_bytes"],
+                storage_path=info["storage_path"],
+            ))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=409, detail="Published artifact failed integrity verification") from exc
+        return FileResponse(path, media_type="application/octet-stream", filename=info["sha256"])
 
     @app.post("/api/v1/workers/claim")
     def worker_claim(payload: WorkerClaim) -> dict[str, Any] | None:
