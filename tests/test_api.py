@@ -338,3 +338,52 @@ def test_web_panel_exposes_metrics_and_checkpoint_resume_controls(tmp_path):
         assert "resumeFromCheckpoint" in html
         assert "Loss history reported by the Worker" in html
         assert "Resume from here" in html
+
+
+
+def test_model_version_accepts_only_verified_immutable_artifact_uploads(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("MINIRESEARCH_ARTIFACT_DIR", str(tmp_path / "artifact-store"))
+    app = create_app(tmp_path / "artifact-bindings.sqlite3")
+    model_bytes = b"verified model weights"
+    model_digest = hashlib.sha256(model_bytes).hexdigest()
+
+    with TestClient(app) as client:
+        model = client.post("/api/v1/models", json={"name": "Upload model"}).json()
+        version = client.post(
+            f"/api/v1/models/{model['id']}/versions",
+            json={
+                "version_name": "v1",
+                "source_uri": "local-upload://model",
+                "sha256": model_digest,
+                "format": "safetensors",
+            },
+        ).json()
+
+        mismatch = client.put(
+            f"/api/v1/artifacts/model/{version['id']}",
+            content=b"tampered model",
+        )
+        assert mismatch.status_code == 422
+        assert client.get(f"/api/v1/artifacts/model/{version['id']}/info").status_code == 404
+
+        uploaded = client.put(
+            f"/api/v1/artifacts/model/{version['id']}",
+            content=model_bytes,
+        )
+        assert uploaded.status_code == 200
+        assert uploaded.json()["status"] == "published"
+        assert uploaded.json()["sha256"] == model_digest
+
+        info = client.get(f"/api/v1/artifacts/model/{version['id']}/info")
+        assert info.status_code == 200
+        assert info.json()["size_bytes"] == len(model_bytes)
+        downloaded = client.get(f"/api/v1/artifacts/model/{version['id']}")
+        assert downloaded.content == model_bytes
+
+        repeated = client.put(
+            f"/api/v1/artifacts/model/{version['id']}",
+            content=model_bytes,
+        )
+        assert repeated.json()["status"] == "already_published"
