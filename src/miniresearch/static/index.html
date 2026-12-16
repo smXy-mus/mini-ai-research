@@ -95,7 +95,7 @@ $("#new-project").addEventListener("click",()=>openForm("Create project",inputFi
 $("#new-experiment").addEventListener("click",()=>{if(!state.selectedProject)return;openForm("Create experiment",inputField("name","Experiment name","e.g. LoRA baseline")+'<div class="field full"><label for="description">Description</label><textarea id="description" name="description" placeholder="Experiment goal and variables"></textarea></div>',async v=>{await api("/api/v1/projects/"+state.selectedProject.id+"/experiments",{method:"POST",body:JSON.stringify(v)});await loadExperiments();await refreshAll();notice("Experiment created.");});});
 function createRunDialog(){
  if(!state.selectedExperiment){notice("Open a project and select an experiment first.",true);return;}
- const field=(name,label,placeholder,type="text",value="")=>'<div class="field"><label for="'+name+'">'+label+'</label><input id="'+name+'" name="'+name+'" type="'+type+'" placeholder="'+placeholder+'" value="'+value+'" required></div>';
+ const field=(name,label,placeholder,type="text",value="")=>'<div class="field"><label for="'+name+'">'+label+'</label><input id="'+name+'" name="'+name+'" type="'+type+'" placeholder="'+placeholder+'" value="'+value+'"'+(type==="number"&&(name==="learning_rate"||name==="lora_dropout")?' step="any"':'')+' required></div>';
  const fields=
  '<div class="notice" style="grid-column:1/-1">This form starts the implemented SFT + LoRA path. Select local files already present on this PC. Remote model downloads are disabled.</div>'+
  '<div class="field full"><label for="model_path">Local Transformers model folder</label><input id="model_path" name="model_path" placeholder="C:\\Models\\MyModel" required></div>'+
