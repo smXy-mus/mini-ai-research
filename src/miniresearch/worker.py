@@ -204,6 +204,7 @@ class Worker:
         next_heartbeat = now + self.heartbeat_interval
         next_cancellation_poll = now
         cancellation_seen = False
+        child_result: dict[str, Any] | None = None
 
         try:
             while process.is_alive():
@@ -226,14 +227,12 @@ class Worker:
                     if message.get("type") == "progress":
                         self.api.report_progress(job, message["metric"])
                     elif message.get("type") == "result":
-                        # The terminal result is consumed after the child exits.
-                        result_queue.put(message)
-                        break
+                        child_result = message
                 process.join(timeout=0.1)
 
             process.join()
             # Drain all child messages; metrics are persisted by the Control Plane.
-            result = None
+            result = child_result
             while True:
                 try:
                     message = result_queue.get_nowait()
