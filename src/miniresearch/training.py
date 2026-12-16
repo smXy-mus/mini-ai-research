@@ -125,7 +125,8 @@ def _extract_transformers_zip(
                 ):
                     raise TrainingConfigurationError("Model archive contains an unsafe path")
                 mode = entry.external_attr >> 16
-                if stat.S_ISLNK(mode) or (mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))):
+                file_type = stat.S_IFMT(mode)
+                if stat.S_ISLNK(mode) or file_type not in {0, stat.S_IFREG, stat.S_IFDIR}:
                     raise TrainingConfigurationError("Model archive contains a link or special file")
                 total_size += entry.file_size
                 if total_size > max_unpacked:
