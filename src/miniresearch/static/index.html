@@ -112,13 +112,21 @@ function createRunDialog(){
  field("max_seq_length","Max sequence length","512","number","512")+
  field("save_steps","Checkpoint interval (steps)","50","number","50")+
  field("lora_r","LoRA rank","8","number","8")+
- '<div class="field full"><p class="muted">Before submitting, calculate both SHA-256 values with the PowerShell commands in the README. The model folder must be a local Transformers directory; the dataset must be JSONL with a <code>text</code> field or configured question/answer fields.</p></div>';
+ field("lora_alpha","LoRA alpha","16","number","16")+
+ field("lora_dropout","LoRA dropout","0.05","number","0.05")+
+ field("logging_steps","Logging interval","5","number","5")+
+ field("text_field","Dataset text field","text","text","text")+
+ '<div class="field"><label for="question_field">Question field (optional)</label><input id="question_field" name="question_field" placeholder="question"></div>'+
+ '<div class="field"><label for="answer_field">Answer field (optional)</label><input id="answer_field" name="answer_field" placeholder="answer"></div>'+
+ '<div class="field"><label for="target_modules">LoRA target modules</label><input id="target_modules" name="target_modules" value="q_proj,v_proj" required></div>'+
+ '<div class="field"><label for="gradient_checkpointing">Gradient checkpointing</label><select id="gradient_checkpointing" name="gradient_checkpointing"><option value="false">Off</option><option value="true">On</option></select></div>'+
+ '<div class="field full"><p class="muted">Before submitting, calculate both SHA-256 values with the PowerShell commands in the README. The model folder must be a local Transformers directory; the dataset must be JSONL with a text field or both question/answer fields.</p></div>';
  openForm("Configure SFT + LoRA",fields,async v=>{
   const model=await api("/api/v1/models",{method:"POST",body:JSON.stringify({name:v.model_name,description:"Registered from the training form"})});
   const modelVersion=await api("/api/v1/models/"+model.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.model_path,sha256:v.model_sha.trim().toLowerCase(),format:"transformers"})});
   const dataset=await api("/api/v1/datasets",{method:"POST",body:JSON.stringify({name:v.dataset_name,description:"Registered from the training form"})});
   const datasetVersion=await api("/api/v1/datasets/"+dataset.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.dataset_path,sha256:v.dataset_sha.trim().toLowerCase(),format:"jsonl"})});
-  const training={method:"sft_lora",epochs:Number(v.epochs),batch_size:Number(v.batch_size),gradient_accumulation_steps:Number(v.gradient_accumulation_steps),learning_rate:Number(v.learning_rate),max_seq_length:Number(v.max_seq_length),save_steps:Number(v.save_steps),logging_steps:Math.min(10,Number(v.save_steps)),lora_r:Number(v.lora_r)};
+  const training={method:"sft_lora",epochs:Number(v.epochs),batch_size:Number(v.batch_size),gradient_accumulation_steps:Number(v.gradient_accumulation_steps),learning_rate:Number(v.learning_rate),max_seq_length:Number(v.max_seq_length),save_steps:Number(v.save_steps),logging_steps:Number(v.logging_steps),lora_r:Number(v.lora_r),lora_alpha:Number(v.lora_alpha),lora_dropout:Number(v.lora_dropout),text_field:v.text_field.trim(),question_field:v.question_field.trim()||null,answer_field:v.answer_field.trim()||null,target_modules:v.target_modules.split(",").map(x=>x.trim()).filter(Boolean),gradient_checkpointing:v.gradient_checkpointing==="true"};
   const run=await api("/api/v1/experiments/"+state.selectedExperiment.id+"/runs",{method:"POST",body:JSON.stringify({name:v.run_name,model_version_id:modelVersion.id,dataset_version_id:datasetVersion.id,config:{training}})});
   await api("/api/v1/runs/"+run.id+"/queue",{method:"POST"});
   await loadExperimentRuns(state.selectedExperiment.id);await refreshAll();
