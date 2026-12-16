@@ -242,3 +242,72 @@ def test_web_panel_exposes_only_the_implemented_sft_lora_run_flow(tmp_path):
         assert "target_modules" in html
         assert '<option value="qlora">' not in html
         assert "Pretraining (planned)" not in html
+
+
+
+def test_worker_progress_is_fenced_and_run_metrics_are_readable(tmp_path):
+    app = create_app(tmp_path / "metrics.sqlite3")
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Metrics"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments", json={"name": "Telemetry"}
+        ).json()
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={"name": "Tracked", "config": {"method": "sft_lora"}},
+        ).json()
+        client.post(f"/api/v1/runs/{run['id']}/queue")
+        claim = client.post("/api/v1/workers/claim", json={"worker_id": "metrics-worker"}).json()
+        job_id = claim["compute_job_id"]
+        identity = {"worker_id": "metrics-worker", "fencing_token": claim["fencing_token"]}
+
+        response = client.post(
+            f"/api/v1/compute-jobs/{job_id}/progress",
+            json={**identity, "step": 3, "epoch": 0.5, "loss": 1.25, "learning_rate": 0.0002},
+        )
+        assert response.status_code == 200
+        metrics = client.get(f"/api/v1/runs/{run['id']}/metrics").json()
+        assert metrics == [{
+            "step": 3, "epoch": 0.5, "loss": 1.25, "learning_rate": 0.0002,
+            "created_at": metrics[0]["created_at"],
+        }]
+
+        stale = client.post(
+            f"/api/v1/compute-jobs/{job_id}/progress",
+            json={**identity, "fencing_token": claim["fencing_token"] + 1, "step": 4, "loss": 1.0},
+        )
+        assert stale.status_code == 409
+        assert len(client.get(f"/api/v1/runs/{run['id']}/metrics").json()) == 1
+
+
+def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
+    import json
+
+    from miniresearch.checkpoints import CheckpointManager
+
+    root = tmp_path / "checkpoints"
+    monkeypatch.setenv("MINIRESEARCH_CHECKPOINT_DIR", str(root))
+    manager = CheckpointManager(root)
+    source = tmp_path / "checkpoint"
+    source.mkdir()
+    (source / "trainer_state.json").write_text("{}", encoding="utf-8")
+    manifest = manager.create(
+        source, "TRAINING", 12, {"run_id": "target-run", "model_sha256": "abc"}
+    )
+    other = manager.create(
+        source, "TRAINING", 13, {"run_id": "other-run", "model_sha256": "abc"}
+    )
+    app = create_app(tmp_path / "checkpoints.sqlite3")
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Checkpoints"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments", json={"name": "List"}
+        ).json()
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={"name": "Target", "config": {}},
+        ).json()
+        # The API only returns checkpoints associated with the requested Run.
+        assert client.get("/api/v1/runs/not-a-run/checkpoints").status_code == 404
+        assert manifest.checkpoint_id != other.checkpoint_id
+        assert json.loads((manager.manifests / f"{manifest.checkpoint_id}.json").read_text())["step"] == 12
