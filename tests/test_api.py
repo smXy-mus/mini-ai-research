@@ -281,8 +281,6 @@ def test_worker_progress_is_fenced_and_run_metrics_are_readable(tmp_path):
 
 
 def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
-    import json
-
     from miniresearch.checkpoints import CheckpointManager
 
     root = tmp_path / "checkpoints"
@@ -291,12 +289,7 @@ def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
     source = tmp_path / "checkpoint"
     source.mkdir()
     (source / "trainer_state.json").write_text("{}", encoding="utf-8")
-    manifest = manager.create(
-        source, "TRAINING", 12, {"run_id": "target-run", "model_sha256": "abc"}
-    )
-    other = manager.create(
-        source, "TRAINING", 13, {"run_id": "other-run", "model_sha256": "abc"}
-    )
+
     app = create_app(tmp_path / "checkpoints.sqlite3")
     with TestClient(app) as client:
         project = client.post("/api/v1/projects", json={"name": "Checkpoints"}).json()
@@ -307,7 +300,19 @@ def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
             f"/api/v1/experiments/{experiment['id']}/runs",
             json={"name": "Target", "config": {}},
         ).json()
-        # The API only returns checkpoints associated with the requested Run.
+        manifest = manager.create(
+            source, "TRAINING", 12, {"run_id": run["id"], "model_sha256": "abc"}
+        )
+        manager.create(
+            source, "TRAINING", 13, {"run_id": "another-run", "model_sha256": "abc"}
+        )
+        response = client.get(f"/api/v1/runs/{run['id']}/checkpoints")
+        assert response.status_code == 200
+        assert response.json() == [{
+            "checkpoint_id": manifest.checkpoint_id,
+            "checkpoint_type": "TRAINING",
+            "step": 12,
+            "created_at": manifest.created_at,
+            "resumable": True,
+        }]
         assert client.get("/api/v1/runs/not-a-run/checkpoints").status_code == 404
-        assert manifest.checkpoint_id != other.checkpoint_id
-        assert json.loads((manager.manifests / f"{manifest.checkpoint_id}.json").read_text())["step"] == 12
