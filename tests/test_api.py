@@ -315,4 +315,13 @@ def test_run_checkpoint_inventory_filters_by_run_id(tmp_path, monkeypatch):
             "created_at": manifest.created_at,
             "resumable": True,
         }]
+        resumed = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Resume",
+                "config": {"training": {"resume_checkpoint_id": manifest.checkpoint_id}},
+            },
+        ).json()
+        inherited = client.get(f"/api/v1/runs/{resumed['id']}/checkpoints").json()
+        assert [item["checkpoint_id"] for item in inherited] == [manifest.checkpoint_id]
         assert client.get("/api/v1/runs/not-a-run/checkpoints").status_code == 404
