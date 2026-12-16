@@ -161,7 +161,12 @@ class SFTLoRAExecutor:
     def __init__(self, checkpoint_root: Path) -> None:
         self.checkpoint_manager = CheckpointManager(checkpoint_root)
 
-    def execute(self, job: dict[str, Any], cancellation_event: Any) -> str:
+    def execute(
+        self,
+        job: dict[str, Any],
+        cancellation_event: Any,
+        report_progress: Any | None = None,
+    ) -> str:
         snapshot = job.get("snapshot")
         if not isinstance(snapshot, dict):
             raise TrainingConfigurationError("Run snapshot is missing from the Worker claim")
@@ -256,12 +261,26 @@ class SFTLoRAExecutor:
             "transformers_version": transformers.__version__,
             "peft_version": importlib.metadata.version("peft"),
             "world_size": 1,
+            "run_id": job["run_id"],
         }
 
         class CancellationCallback(TrainerCallback):
             def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> Any:
                 if cancellation_event.is_set():
                     control.should_training_stop = True
+                return control
+
+            def on_log(self, args: Any, state: Any, control: Any, logs: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+                if report_progress is not None and logs:
+                    loss = logs.get("loss")
+                    learning_rate = logs.get("learning_rate")
+                    epoch = logs.get("epoch")
+                    report_progress(
+                        step=int(state.global_step),
+                        epoch=float(epoch) if epoch is not None else None,
+                        loss=float(loss) if loss is not None else None,
+                        learning_rate=float(learning_rate) if learning_rate is not None else None,
+                    )
                 return control
 
             def on_save(self, args: Any, state: Any, control: Any, **kwargs: Any) -> Any:
