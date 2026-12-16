@@ -393,3 +393,85 @@ def test_model_version_accepts_only_verified_immutable_artifact_uploads(tmp_path
             content=b"replacement bytes are not allowed",
         )
         assert replacement.status_code == 409
+
+
+
+def test_artifact_uploads_are_attached_to_worker_claim_snapshot(tmp_path, monkeypatch):
+    import hashlib
+    import zipfile
+
+    monkeypatch.setenv("MINIRESEARCH_ARTIFACT_DIR", str(tmp_path / "artifacts"))
+    app = create_app(tmp_path / "artifact-claim.sqlite3")
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "config.json").write_text('{"model_type":"tiny"}', encoding="utf-8")
+    (model_dir / "weights.safetensors").write_bytes(b"tiny weights")
+    from miniresearch.training import hash_directory
+
+    model_directory_digest = hash_directory(model_dir)
+    model_archive = tmp_path / "model.zip"
+    with zipfile.ZipFile(model_archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+        for path in model_dir.iterdir():
+            zipped.write(path, path.name)
+    model_archive_bytes = model_archive.read_bytes()
+    model_archive_digest = hashlib.sha256(model_archive_bytes).hexdigest()
+
+    dataset_bytes = b'{"text":"hello"}\n'
+    dataset_digest = hashlib.sha256(dataset_bytes).hexdigest()
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Artifact project"}).json()
+        experiment = client.post(
+            f"/api/v1/projects/{project['id']}/experiments",
+            json={"name": "Artifact experiment"},
+        ).json()
+        model = client.post("/api/v1/models", json={"name": "Packaged model"}).json()
+        dataset = client.post("/api/v1/datasets", json={"name": "Uploaded data"}).json()
+        model_version = client.post(
+            f"/api/v1/models/{model['id']}/versions",
+            json={
+                "version_name": "v1",
+                "source_uri": "local-upload://model.zip",
+                "sha256": model_directory_digest,
+                "format": "transformers-zip",
+            },
+        ).json()
+        dataset_version = client.post(
+            f"/api/v1/datasets/{dataset['id']}/versions",
+            json={
+                "version_name": "v1",
+                "source_uri": "local-upload://train.jsonl",
+                "sha256": dataset_digest,
+                "format": "jsonl",
+            },
+        ).json()
+
+        model_upload = client.put(
+            f"/api/v1/artifacts/model/{model_version['id']}",
+            content=model_archive_bytes,
+            headers={"X-Artifact-SHA256": model_archive_digest},
+        )
+        assert model_upload.status_code == 200, model_upload.text
+        dataset_upload = client.put(
+            f"/api/v1/artifacts/dataset/{dataset_version['id']}",
+            content=dataset_bytes,
+        )
+        assert dataset_upload.status_code == 200, dataset_upload.text
+
+        run = client.post(
+            f"/api/v1/experiments/{experiment['id']}/runs",
+            json={
+                "name": "Artifact-backed run",
+                "config": {"method": "sft_lora"},
+                "model_version_id": model_version["id"],
+                "dataset_version_id": dataset_version["id"],
+            },
+        ).json()
+        client.post(f"/api/v1/runs/{run['id']}/queue")
+        claim = client.post(
+            "/api/v1/workers/claim",
+            json={"worker_id": "artifact-worker"},
+        ).json()
+        assert claim["snapshot"]["model"]["artifact"]["sha256"] == model_archive_digest
+        assert claim["snapshot"]["model"]["sha256"] == model_directory_digest
+        assert claim["snapshot"]["dataset"]["artifact"]["sha256"] == dataset_digest
