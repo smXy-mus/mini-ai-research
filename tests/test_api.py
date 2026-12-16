@@ -228,3 +228,17 @@ def test_worker_claim_receives_pinned_run_snapshot(tmp_path):
         assert claim["snapshot"]["model"]["id"] == model_version["id"]
         assert claim["snapshot"]["dataset"]["id"] == dataset_version["id"]
         assert claim["snapshot_sha256"] == run["snapshot_sha256"]
+
+
+
+def test_web_panel_exposes_only_the_implemented_sft_lora_run_flow(tmp_path):
+    app = create_app(tmp_path / "training-panel.sqlite3")
+    with TestClient(app) as client:
+        html = client.get("/").text
+        assert "Configure SFT + LoRA" in html
+        assert 'method:"sft_lora"' in html
+        assert "model_version_id:modelVersion.id" in html
+        assert "dataset_version_id:datasetVersion.id" in html
+        assert "target_modules" in html
+        assert '<option value="qlora">' not in html
+        assert "Pretraining (planned)" not in html
