@@ -103,3 +103,52 @@ def test_sft_config_requires_question_and_answer_fields_together():
     })
     with pytest.raises(TrainingConfigurationError, match="configured together"):
         _validate_config(config)
+
+
+
+def test_transformers_zip_extracts_and_verifies_directory_digest(tmp_path):
+    import zipfile
+
+    model = tmp_path / "model-source"
+    model.mkdir()
+    (model / "config.json").write_text('{"model_type":"test"}', encoding="utf-8")
+    (model / "weights.safetensors").write_bytes(b"weights")
+    expected = hash_directory(model)
+    archive = tmp_path / "model.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zipped:
+        for path in model.iterdir():
+            zipped.write(path, path.name)
+
+    from miniresearch.training import _extract_transformers_zip
+
+    cache = tmp_path / "cache"
+    extracted = _extract_transformers_zip(archive, expected, cache)
+    assert extracted == cache / expected
+    assert hash_directory(extracted) == expected
+    assert _extract_transformers_zip(archive, expected, cache) == extracted
+
+
+def test_transformers_zip_rejects_path_traversal(tmp_path):
+    import zipfile
+
+    archive = tmp_path / "malicious.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("../outside.txt", "not allowed")
+
+    from miniresearch.training import _extract_transformers_zip
+
+    with pytest.raises(TrainingConfigurationError, match="unsafe path"):
+        _extract_transformers_zip(archive, "a" * 64, tmp_path / "cache")
+
+
+def test_transformers_zip_rejects_directory_digest_mismatch(tmp_path):
+    import zipfile
+
+    archive = tmp_path / "wrong.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("config.json", '{"model_type":"wrong"}')
+
+    from miniresearch.training import _extract_transformers_zip
+
+    with pytest.raises(TrainingConfigurationError, match="directory SHA-256"):
+        _extract_transformers_zip(archive, "b" * 64, tmp_path / "cache")
