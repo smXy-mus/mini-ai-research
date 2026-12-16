@@ -54,7 +54,7 @@
 <div class="stat"><div class="stat-top">Active leases</div><div class="value" id="compute-workers">—</div><div class="hint">Distinct worker IDs</div></div>
 <div class="stat"><div class="stat-top">Execution providers</div><div class="value">0</div><div class="hint">Adapters not implemented</div></div>
 </div>
-<div class="panel"><div class="panel-head"><div><h2>Compute status</h2><div class="sub">Current Control Plane coordination state</div></div></div><p class="muted">The API can queue Compute Jobs and issue Worker leases. A supervised Worker process, local execution provider, cloud provider adapters, cancellation reconciliation, and resource telemetry are still future milestones.</p><div class="notice">A queued job is not the same as an active training process. No GPU/CPU usage is reported until an executor exists.</div></div>
+<div class="panel"><div class="panel-head"><div><h2>Compute status</h2><div class="sub">Current Control Plane coordination state</div></div></div><p class="muted">The standalone local Worker can execute the optional SFT + LoRA engine when its training dependencies and compatible PyTorch build are installed. Cloud providers, GPU/CPU telemetry, and live per-step metrics are not implemented yet.</p><div class="notice">Queued means waiting for a Worker. Running means a Worker has claimed the job. The Run list shows the execution state; detailed loss and step telemetry are a later milestone.</div></div>
 </section>
 <section class="view" id="view-activity">
 <div class="panel"><div class="panel-head"><div><h2>Event log</h2><div class="sub">Recent recorded Control Plane events</div></div></div><div class="activity" id="event-list"><div class="empty">Loading events…</div></div></div>
@@ -93,7 +93,38 @@ function openForm(title,fields,onSubmit,buttonText="Create"){ $("#dialog-title")
 function inputField(name,label,placeholder,full=false){return '<div class="field'+(full?' full':'')+'"><label for="'+name+'">'+label+'</label><input id="'+name+'" name="'+name+'" placeholder="'+placeholder+'" required></div>';}
 $("#new-project").addEventListener("click",()=>openForm("Create project",inputField("name","Project name","e.g. Base model research")+ '<div class="field full"><label for="description">Description</label><textarea id="description" name="description" placeholder="What are you researching?"></textarea></div>',async v=>{await api("/api/v1/projects",{method:"POST",body:JSON.stringify(v)});await loadProjects();await refreshAll();notice("Project created.");}));
 $("#new-experiment").addEventListener("click",()=>{if(!state.selectedProject)return;openForm("Create experiment",inputField("name","Experiment name","e.g. LoRA baseline")+'<div class="field full"><label for="description">Description</label><textarea id="description" name="description" placeholder="Experiment goal and variables"></textarea></div>',async v=>{await api("/api/v1/projects/"+state.selectedProject.id+"/experiments",{method:"POST",body:JSON.stringify(v)});await loadExperiments();await refreshAll();notice("Experiment created.");});});
-function createRunDialog(){openForm("Create training run",inputField("name","Run name","e.g. SFT test")+'<div class="field"><label for="method">Training method</label><select id="method" name="method"><option value="sft">SFT</option><option value="lora">LoRA</option><option value="qlora">QLoRA</option><option value="pretraining">Pretraining (planned)</option></select></div><div class="field"><label for="seed">Random seed</label><input id="seed" name="seed" type="number" value="42"></div>',async v=>{const config={method:v.method,seed:Number(v.seed||42)};await api("/api/v1/experiments/"+state.selectedExperiment.id+"/runs",{method:"POST",body:JSON.stringify({name:v.name,config})});await loadExperimentRuns(state.selectedExperiment.id);await refreshAll();notice("Run created. Queue it when ready.");});}
+function createRunDialog(){
+ if(!state.selectedExperiment){notice("Open a project and select an experiment first.",true);return;}
+ const field=(name,label,placeholder,type="text",value="")=>'<div class="field"><label for="'+name+'">'+label+'</label><input id="'+name+'" name="'+name+'" type="'+type+'" placeholder="'+placeholder+'" value="'+value+'" required></div>';
+ const fields=
+ '<div class="notice" style="grid-column:1/-1">This form starts the implemented SFT + LoRA path. Select local files already present on this PC. Remote model downloads are disabled.</div>'+
+ '<div class="field full"><label for="model_path">Local Transformers model folder</label><input id="model_path" name="model_path" placeholder="C:\\Models\\MyModel" required></div>'+
+ field("model_name","Model name","My local model")+
+ field("model_sha","Model folder SHA-256","64 hexadecimal characters")+
+ '<div class="field full"><label for="dataset_path">Local JSONL dataset file</label><input id="dataset_path" name="dataset_path" placeholder="C:\\Datasets\\train.jsonl" required></div>'+
+ field("dataset_name","Dataset name","My training data")+
+ field("dataset_sha","Dataset SHA-256","64 hexadecimal characters")+
+ field("run_name","Run name","First LoRA experiment")+
+ field("epochs","Epochs","1","number","1")+
+ field("batch_size","Batch size","1","number","1")+
+ field("gradient_accumulation_steps","Gradient accumulation","4","number","4")+
+ field("learning_rate","Learning rate","0.0002","number","0.0002")+
+ field("max_seq_length","Max sequence length","512","number","512")+
+ field("save_steps","Checkpoint interval (steps)","50","number","50")+
+ field("lora_r","LoRA rank","8","number","8")+
+ '<div class="field full"><p class="muted">Before submitting, calculate both SHA-256 values with the PowerShell commands in the README. The model folder must be a local Transformers directory; the dataset must be JSONL with a <code>text</code> field or configured question/answer fields.</p></div>';
+ openForm("Configure SFT + LoRA",fields,async v=>{
+  const model=await api("/api/v1/models",{method:"POST",body:JSON.stringify({name:v.model_name,description:"Registered from the training form"})});
+  await api("/api/v1/models/"+model.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.model_path,sha256:v.model_sha.trim().toLowerCase(),format:"transformers"})});
+  const dataset=await api("/api/v1/datasets",{method:"POST",body:JSON.stringify({name:v.dataset_name,description:"Registered from the training form"})});
+  await api("/api/v1/datasets/"+dataset.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.dataset_path,sha256:v.dataset_sha.trim().toLowerCase(),format:"jsonl"})});
+  const training={method:"sft_lora",epochs:Number(v.epochs),batch_size:Number(v.batch_size),gradient_accumulation_steps:Number(v.gradient_accumulation_steps),learning_rate:Number(v.learning_rate),max_seq_length:Number(v.max_seq_length),save_steps:Number(v.save_steps),logging_steps:Math.min(10,Number(v.save_steps)),lora_r:Number(v.lora_r)};
+  const run=await api("/api/v1/experiments/"+state.selectedExperiment.id+"/runs",{method:"POST",body:JSON.stringify({name:v.run_name,model_version_id:model.id?undefined:undefined,dataset_version_id:undefined,config:{training}})});
+  await api("/api/v1/runs/"+run.id+"/queue",{method:"POST"});
+  await loadExperimentRuns(state.selectedExperiment.id);await refreshAll();
+  notice("Run queued. Make sure the Worker is running with MINIRESEARCH_EXECUTOR=sft_lora.");
+ },"Create and queue run");
+}
 $("#dialog-close").addEventListener("click",()=>closeDialog());$("#dialog-cancel").addEventListener("click",()=>closeDialog());$("#back-projects").addEventListener("click",()=>{$("#project-detail").hidden=true;});
 async function init(){await refreshAll();await loadProjects();window.setInterval(refreshAll,10000);}
 init();
