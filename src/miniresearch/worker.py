@@ -6,6 +6,7 @@ A real executor can be injected by a trusted local launcher once an engine adapt
 from __future__ import annotations
 
 import json
+import inspect
 import logging
 import multiprocessing
 import os
@@ -97,6 +98,16 @@ class WorkerAPIClient:
             {"worker_id": job["worker_id"], "fencing_token": job["fencing_token"]},
         )
 
+    def report_progress(self, job: dict[str, Any], metric: dict[str, Any]) -> None:
+        self._post(
+            f"/api/v1/compute-jobs/{job['compute_job_id']}/progress",
+            {
+                "worker_id": job["worker_id"],
+                "fencing_token": job["fencing_token"],
+                **metric,
+            },
+        )
+
     def complete(self, job: dict[str, Any], outcome: str) -> None:
         self._post(
             f"/api/v1/compute-jobs/{job['compute_job_id']}/complete",
@@ -115,12 +126,19 @@ def _execute_in_child(
     result_queue: Any,
 ) -> None:
     try:
-        outcome = executor.execute(job, cancellation_event)
+        def report_progress(**metric: Any) -> None:
+            result_queue.put({"type": "progress", "metric": metric})
+
+        parameters = inspect.signature(executor.execute).parameters
+        if len(parameters) >= 3:
+            outcome = executor.execute(job, cancellation_event, report_progress)
+        else:
+            outcome = executor.execute(job, cancellation_event)
         if outcome not in {"SUCCEEDED", "FAILED"}:
             raise ValueError("Executor must return SUCCEEDED or FAILED")
-        result_queue.put({"outcome": outcome})
+        result_queue.put({"type": "result", "outcome": outcome})
     except (NotImplementedError, ValueError, RuntimeError, OSError) as exc:
-        result_queue.put({"outcome": "FAILED", "error": f"{type(exc).__name__}: {exc}"})
+        result_queue.put({"type": "result", "outcome": "FAILED", "error": f"{type(exc).__name__}: {exc}"})
 
 
 class Worker:
@@ -200,17 +218,37 @@ class Worker:
                         self._stop_child(process, cancellation_event)
                         self.api.confirm_stopped(job)
                         return
+                while True:
+                    try:
+                        message = result_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if message.get("type") == "progress":
+                        self.api.report_progress(job, message["metric"])
+                    elif message.get("type") == "result":
+                        # The terminal result is consumed after the child exits.
+                        result_queue.put(message)
+                        break
                 process.join(timeout=0.1)
 
             process.join()
+            # Drain all child messages; metrics are persisted by the Control Plane.
+            result = None
+            while True:
+                try:
+                    message = result_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if message.get("type") == "progress":
+                    self.api.report_progress(job, message["metric"])
+                elif message.get("type") == "result":
+                    result = message
             # Close the race where cancellation arrived just before the child exited.
             cancellation_seen = self.api.cancellation_requested(job)
             if cancellation_seen:
                 self.api.confirm_stopped(job)
                 return
-            try:
-                result = result_queue.get(timeout=1.0)
-            except queue.Empty:
+            if result is None:
                 result = {"outcome": "FAILED", "error": "Executor exited without a result"}
             if result.get("error"):
                 logger.error("Compute Job %s failed: %s", job["compute_job_id"], result["error"])
