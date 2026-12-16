@@ -115,11 +115,11 @@ function createRunDialog(){
  '<div class="field full"><p class="muted">Before submitting, calculate both SHA-256 values with the PowerShell commands in the README. The model folder must be a local Transformers directory; the dataset must be JSONL with a <code>text</code> field or configured question/answer fields.</p></div>';
  openForm("Configure SFT + LoRA",fields,async v=>{
   const model=await api("/api/v1/models",{method:"POST",body:JSON.stringify({name:v.model_name,description:"Registered from the training form"})});
-  await api("/api/v1/models/"+model.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.model_path,sha256:v.model_sha.trim().toLowerCase(),format:"transformers"})});
+  const modelVersion=await api("/api/v1/models/"+model.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.model_path,sha256:v.model_sha.trim().toLowerCase(),format:"transformers"})});
   const dataset=await api("/api/v1/datasets",{method:"POST",body:JSON.stringify({name:v.dataset_name,description:"Registered from the training form"})});
-  await api("/api/v1/datasets/"+dataset.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.dataset_path,sha256:v.dataset_sha.trim().toLowerCase(),format:"jsonl"})});
+  const datasetVersion=await api("/api/v1/datasets/"+dataset.id+"/versions",{method:"POST",body:JSON.stringify({version_name:"local-1",source_uri:v.dataset_path,sha256:v.dataset_sha.trim().toLowerCase(),format:"jsonl"})});
   const training={method:"sft_lora",epochs:Number(v.epochs),batch_size:Number(v.batch_size),gradient_accumulation_steps:Number(v.gradient_accumulation_steps),learning_rate:Number(v.learning_rate),max_seq_length:Number(v.max_seq_length),save_steps:Number(v.save_steps),logging_steps:Math.min(10,Number(v.save_steps)),lora_r:Number(v.lora_r)};
-  const run=await api("/api/v1/experiments/"+state.selectedExperiment.id+"/runs",{method:"POST",body:JSON.stringify({name:v.run_name,model_version_id:model.id?undefined:undefined,dataset_version_id:undefined,config:{training}})});
+  const run=await api("/api/v1/experiments/"+state.selectedExperiment.id+"/runs",{method:"POST",body:JSON.stringify({name:v.run_name,model_version_id:modelVersion.id,dataset_version_id:datasetVersion.id,config:{training}})});
   await api("/api/v1/runs/"+run.id+"/queue",{method:"POST"});
   await loadExperimentRuns(state.selectedExperiment.id);await refreshAll();
   notice("Run queued. Make sure the Worker is running with MINIRESEARCH_EXECUTOR=sft_lora.");
