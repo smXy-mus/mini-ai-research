@@ -112,11 +112,34 @@ def claim_next_job(connection: sqlite3.Connection, worker_id: str, lease_seconds
     _event(connection,"ComputeJob",row["compute_job_id"],"JOB_CLAIMED",
            {"worker_id":worker_id,"fencing_token":token,"lease_id":lease_id},now_text)
     _event(connection,"Task",row["task_id"],"TASK_STARTED",{"worker_id":worker_id},now_text)
+    snapshot = json.loads(row["snapshot_json"]) if row["snapshot_json"] else None
+    if snapshot:
+        model = snapshot.get("model")
+        dataset = snapshot.get("dataset")
+        if model:
+            artifact = connection.execute(
+                """SELECT ao.sha256,ao.size_bytes,ao.storage_path
+                   FROM model_version_artifacts b JOIN artifact_objects ao ON ao.sha256=b.sha256
+                   WHERE b.model_version_id=?""",
+                (model["id"],),
+            ).fetchone()
+            if artifact:
+                model["artifact"] = dict(artifact)
+        if dataset:
+            artifact = connection.execute(
+                """SELECT ao.sha256,ao.size_bytes,ao.storage_path
+                   FROM dataset_version_artifacts b JOIN artifact_objects ao ON ao.sha256=b.sha256
+                   WHERE b.dataset_version_id=?""",
+                (dataset["id"],),
+            ).fetchone()
+            if artifact:
+                dataset["artifact"] = dict(artifact)
+
     return {
         "compute_job_id":row["compute_job_id"],"stage_id":row["stage_id"],
         "task_id":row["task_id"],"run_id":row["run_id"],"run_name":row["run_name"],
         "retry_number":row["retry_number"],"config":json.loads(row["config_json"]),
-        "snapshot":json.loads(row["snapshot_json"]) if row["snapshot_json"] else None,
+        "snapshot":snapshot,
         "snapshot_sha256":row["snapshot_sha256"],
         "worker_id":worker_id,"lease_id":lease_id,"fencing_token":token,
         "lease_expires_at":expires_at,
