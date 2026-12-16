@@ -609,9 +609,13 @@ def create_app(database_path: Path | None = None) -> FastAPI:
     @app.get("/api/v1/runs/{run_id}/checkpoints")
     def run_checkpoints(run_id: str) -> list[dict[str, Any]]:
         with closing(connect(db_path)) as connection:
-            exists = connection.execute("SELECT 1 FROM runs WHERE id=?", (run_id,)).fetchone()
-        if exists is None:
+            run_row = connection.execute(
+                "SELECT config_json FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+        if run_row is None:
             raise HTTPException(status_code=404, detail="Run not found")
+        run_config = json.loads(run_row["config_json"])
+        inherited_checkpoint = (run_config.get("training") or {}).get("resume_checkpoint_id")
         from miniresearch.checkpoints import CheckpointManager
 
         root = Path(os.environ.get("MINIRESEARCH_CHECKPOINT_DIR", "data/checkpoints"))
@@ -624,7 +628,7 @@ def create_app(database_path: Path | None = None) -> FastAPI:
                 manifest = manager.read(manifest_path.stem)
             except (OSError, ValueError, TypeError):
                 continue
-            if manifest.compatibility.get("run_id") != run_id:
+            if manifest.compatibility.get("run_id") != run_id and manifest.checkpoint_id != inherited_checkpoint:
                 continue
             items.append({
                 "checkpoint_id": manifest.checkpoint_id,
